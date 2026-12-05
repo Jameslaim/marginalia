@@ -499,21 +499,20 @@ def load_config() -> Config:
     )
 
 
-def library_root() -> Path:
-    """The library path alone, validating nothing else.
+def library_root(*, default_if_missing: bool = False) -> Path:
+    """Resolve the library path without creating or validating the full config.
 
-    `marg guard-write` needs this and only this. Routing it through
-    `load_config()` would make the write guard depend on the `[llm]` section
-    being complete — and because the guard deliberately fails *open*, an
-    incomplete `[llm]` block would silently switch off hard rule 2. A guard that
-    stops guarding when an unrelated key is missing is worse than no guard,
-    because it still looks present.
-
-    Found by the hook tests the moment `base_url` and `model` became required.
+    The write guard requires an existing config. Doctor can inspect the
+    default library before setup, but a missing explicit override is an error.
     """
-    chosen = next((path for path in _candidates() if path.is_file()), None)
+    candidates = _candidates()
+    chosen = next((path for path in candidates if path.is_file()), None)
     if chosen is None:
-        raise ConfigError("no config file found; run any other `marg` command to create one")
+        if default_if_missing:
+            if os.environ.get("MARGINALIA_CONFIG"):
+                raise ConfigError(f"MARGINALIA_CONFIG does not point to a file: {candidates[0]}")
+            return _library_path({}, candidates[-1])
+        raise ConfigError("no config file found; run a command such as `marg list` to create one")
     try:
         data = tomllib.loads(chosen.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError) as exc:

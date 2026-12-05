@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from marginalia.cli import EXIT_FAILED, EXIT_OK, main
+from marginalia.cli import EXIT_FAILED, EXIT_OK, EXIT_USAGE, main
 from marginalia.contracts import (
     CHECK_NOTE_INVALID,
     CHECK_NOTE_MISSING,
@@ -58,11 +58,7 @@ BAD_NOTE = f"## Claims\n{NOTE_SECRET}\n## Leaves out\n"  # most sections missing
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     library = tmp_path / "library"
     config = tmp_path / "config.toml"
-    config.write_text(
-        f'[library]\npath = "{library.as_posix()}"\n\n'
-        '[llm]\nbase_url = "https://example.invalid/v1"\nmodel = "test-model"\n',
-        encoding="utf-8",
-    )
+    config.write_text('[library]\npath = "library"\n', encoding="utf-8")
     monkeypatch.setenv("MARGINALIA_CONFIG", str(config))
     return library
 
@@ -96,6 +92,52 @@ def _snapshot(root: Path) -> set[Path]:
 
 
 # -- clean, empty, and the two correct shapes ----------------------------------
+
+
+@pytest.mark.parametrize("library_exists", [False, True])
+def test_doctor_without_config_uses_the_default_without_creating_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    library_exists: bool,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    default_library = home / ".marginalia" / "library"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr("marginalia.config.DEFAULT_LIBRARY_PATH", str(default_library))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MARGINALIA_CONFIG", raising=False)
+    if library_exists:
+        (default_library / "videos" / A).mkdir(parents=True)
+    before = _snapshot(tmp_path)
+
+    code, out, err = _run(capsys=capsys)
+
+    assert err == ""
+    if library_exists:
+        assert code == EXIT_FAILED
+        assert CHECK_UNTRACKED_DIR in out
+        assert A in out
+    else:
+        assert code == EXIT_OK
+        assert out.startswith("doctor:   clean")
+    assert _snapshot(tmp_path) == before
+
+
+def test_doctor_rejects_a_missing_config_override_without_creating_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing" / "config.toml"
+    monkeypatch.setenv("MARGINALIA_CONFIG", str(missing))
+
+    code, out, err = _run(capsys=capsys)
+
+    assert code == EXIT_USAGE
+    assert out == ""
+    assert "MARGINALIA_CONFIG" in err
+    assert str(missing) in err
+    assert not missing.parent.exists()
 
 
 def test_empty_library_is_clean_and_leaves_no_footprint(

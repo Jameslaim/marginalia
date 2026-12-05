@@ -2026,19 +2026,17 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """Compare the library on disk against the ledger. Read-only.
 
-    Nothing is created on the way in, either: no ``logs/`` (so ``_load`` is
-    asked not to attach the file log), no ``videos/`` (no ``ensure()``), and no
-    ``ledger.db`` — a library with no ledger is diagnosed against zero rows
-    rather than given one. A doctor that left footprints would be the first
-    thing it reported next time.
+    Read only the library path from configuration. A missing ledger is
+    diagnosed against zero rows, without creating configuration, logs, or
+    library files.
 
     Exit 0 when clean, 1 when any of checks 1–6 found something. Check 7 — a
     run with no ``finished_at`` — is reported and does not affect the exit code:
     it is the trace rule 6 deliberately leaves, and a run in progress looks the
     same.
     """
-    config = _load(args, file_log=False)
-    library = Library(config.library_path)
+    library = Library(library_root(default_if_missing=True))
+    log.info("library: %s", library.root)
 
     rows: list[VideoRow] = []
     runs: list[Any] = []
@@ -2355,15 +2353,11 @@ def _force_utf8_output() -> None:
 # -- plumbing --------------------------------------------------------------
 
 
-def _load(args: argparse.Namespace, *, file_log: bool = True) -> Config:
-    """``file_log=False`` is for the one command that must leave no footprint:
-    attaching the file log creates ``logs/`` under the library, and ``doctor``
-    would then be reporting on a directory it made."""
+def _load(args: argparse.Namespace) -> Config:
     config = load_config()
     if config.created:
         print(f"created config {config.path} (edit it to change the library path)", file=sys.stderr)
-    if file_log:
-        _configure_file_log(Library(config.library_path))
+    _configure_file_log(Library(config.library_path))
     log.info("library: %s", config.library_path)
     return config
 
