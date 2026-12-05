@@ -141,7 +141,7 @@ _SEARCH_TITLE_WIDTH = 46
 def main(argv: Sequence[str] | None = None) -> int:
     _force_utf8_output()
     parser = _build_parser()
-    args = parser.parse_args(_shield_leading_hyphen_ids(argv))
+    args = parser.parse_args(argv)
 
     _configure_console(verbose=args.verbose)
 
@@ -181,42 +181,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - the CLI is the last line of defence
         log.debug("unhandled error", exc_info=True)
         return _error(f"{type(exc).__name__}: {exc}", EXIT_FAILED)
-
-
-def _shield_leading_hyphen_ids(argv: Sequence[str] | None) -> Sequence[str] | None:
-    """Let a video ID that begins with ``-`` be typed without ``--``.
-
-    **YouTube IDs may start with a hyphen** — `-Ueh5XBpcoY`, `-0czfBICp74` — and
-    roughly one ID in thirty-two does. argparse reads such a token as an option
-    and fails with "unrecognized arguments", which makes a documented command
-    (`marg note --regenerate -Ueh5XBpcoY`) unusable for those videos.
-
-    Same family as the citation repair: an ID is case-sensitive, may begin with
-    a hyphen, and must never be normalised to suit a parser. So the parser is
-    adjusted instead — a POSIX ``--`` is inserted before the first such token,
-    which is exactly what a user would have to type by hand.
-
-    Deliberately narrow. A token qualifies only if it starts with a single
-    hyphen, is exactly eleven characters, and satisfies ``is_video_id``. Every
-    real option here is either two characters (``-v``) or long-form (``--json``),
-    so no flag can collide; and ``--`` is only inserted when nothing has already
-    ended option parsing.
-    """
-    if argv is None:
-        argv = sys.argv[1:]
-    tokens = list(argv)
-    if "--" in tokens:
-        return tokens
-    for index, token in enumerate(tokens):
-        if (
-            token.startswith("-")
-            and not token.startswith("--")
-            and len(token) == 11
-            and is_video_id(token)
-        ):
-            log.debug("cli: shielding %r, a video id that begins with a hyphen", token)
-            return [*tokens[:index], "--", *tokens[index:]]
-    return tokens
 
 
 # -- commands --------------------------------------------------------------
@@ -2416,8 +2380,21 @@ def _configure_file_log(library: Library) -> None:
     log.addHandler(handler)
 
 
+class _VideoArgumentParser(argparse.ArgumentParser):
+    def _parse_optional(self, arg_string: str):
+        # Treat a leading-hyphen ID as a value so later flags still parse.
+        # Subparsers inherit this class, and argparse still handles an explicit --.
+        if (
+            arg_string.startswith("-")
+            and not arg_string.startswith("--")
+            and is_video_id(arg_string)
+        ):
+            return None
+        return super()._parse_optional(arg_string)
+
+
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="marg", description="marginalia — YouTube library")
+    parser = _VideoArgumentParser(prog="marg", description="marginalia — YouTube library")
     parser.add_argument("--version", action="version", version=f"marginalia {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true", help="log progress to stderr")
     subparsers = parser.add_subparsers(dest="command", required=True)
