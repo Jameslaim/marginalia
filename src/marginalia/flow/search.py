@@ -267,16 +267,7 @@ def _search(
 
     for name in config.search_order:
         try:
-            provider = get_search_provider(
-                name,
-                api_key=config.youtube_api_key,
-                quota=ledger,
-                daily_units=config.youtube_daily_units,
-            )
-        except KeyError:
-            raise PermanentError(
-                f"unknown search provider {name!r} in {config.path}"
-            ) from None
+            provider = _provider(config, ledger, name)
         except ProviderUnavailable as exc:
             log.info("search provider %s unavailable: %s", name, exc)
             fallbacks.append((name, str(exc)))
@@ -302,19 +293,104 @@ def _search(
         # same conservative answer an unfiltered search deserves.
         units = int(getattr(provider, "units_spent", lambda: 0)())
         applied = getattr(provider, "applied_filters", SearchFilters)()
-        if filters and applied.as_dict() != filters.as_dict():
-            dropped = sorted(set(filters.as_dict()) - set(applied.as_dict()))
-            log.warning(
-                "search: %s could not apply %s on %r; the query ran unfiltered",
-                name,
-                ", ".join(dropped),
-                query,
-            )
-        return list(results), provider.name, fallbacks, units, applied
+        _warn_unapplied(name, query, filters, applied)
+        found = list(results)
+        answered = provider.name
+        for extra, extra_results, extra_units, extra_applied in _search_also(
+            config, ledger, query, limit, filters, skip=name, fallbacks=fallbacks
+        ):
+            found.extend(extra_results)
+            units += extra_units
+            if extra_results:
+                # Named on the row, and the filters recorded are the ones *both*
+                # sources applied: the row's candidates now include results a
+                # filter did not narrow, and a row claiming it did is the false
+                # record the `filters_applied` field exists to prevent.
+                answered = f"{answered}+{extra}"
+                applied = _common(applied, extra_applied)
+        return found, answered, fallbacks, units, applied
 
     raise TransientError(
         "no search provider could answer: "
         + "; ".join(f"{name}: {why}" for name, why in fallbacks)
+    )
+
+
+def _search_also(
+    config: Config,
+    ledger: Ledger,
+    query: str,
+    limit: int,
+    filters: SearchFilters | None,
+    *,
+    skip: str,
+    fallbacks: list[tuple[str, str]],
+) -> list[tuple[str, list[SearchResult], int, SearchFilters]]:
+    """Each ``providers.search_also`` source, searched beside the chain's answer.
+
+    A second source *adds* candidates; it never replaces the chain's, and its
+    results come after them so the first source's rank order is kept by
+    `_deduplicate`. It never stops a search either: whatever it raises — a
+    missing key, spent credits, a refused request — is logged and recorded in
+    ``fallbacks`` beside the chain's own, so the report names it, and the
+    query carries on with what the chain found. A source that already answered
+    as the chain is not asked twice.
+    """
+    answers: list[tuple[str, list[SearchResult], int, SearchFilters]] = []
+    for name in config.search_also:
+        if name == skip:
+            continue
+        try:
+            provider = _provider(config, ledger, name)
+            results = list(provider.search(query, limit=limit, filters=filters))
+        except (ProviderUnavailable, QuotaExhausted, TransientError, PermanentError) as exc:
+            log.warning("search: %s, searched beside the chain, did not answer: %s", name, exc)
+            fallbacks.append((name, f"beside the chain: {exc}"))
+            continue
+        log.info("search provider %s (beside the chain) returned %d result(s)", name, len(results))
+        applied = getattr(provider, "applied_filters", SearchFilters)()
+        _warn_unapplied(name, query, filters, applied)
+        answers.append(
+            (provider.name, results, int(getattr(provider, "units_spent", lambda: 0)()), applied)
+        )
+    return answers
+
+
+def _provider(config: Config, ledger: Ledger, name: str):
+    try:
+        return get_search_provider(
+            name,
+            api_key=config.youtube_api_key,
+            quota=ledger,
+            daily_units=config.youtube_daily_units,
+            exa_api_key=config.exa_api_key,
+        )
+    except KeyError:
+        raise PermanentError(f"unknown search provider {name!r} in {config.path}") from None
+
+
+def _warn_unapplied(
+    name: str, query: str, filters: SearchFilters | None, applied: SearchFilters
+) -> None:
+    if filters and applied.as_dict() != filters.as_dict():
+        dropped = sorted(set(filters.as_dict()) - set(applied.as_dict()))
+        log.warning(
+            "search: %s could not apply %s on %r; the query ran unfiltered",
+            name,
+            ", ".join(dropped),
+            query,
+        )
+
+
+def _common(first: SearchFilters, second: SearchFilters) -> SearchFilters:
+    """The filters two sources both applied, with the same value."""
+    return SearchFilters(
+        **{
+            field: getattr(first, field)
+            if getattr(first, field) == getattr(second, field)
+            else None
+            for field in ("published_after", "order", "relevance_language", "video_duration")
+        }
     )
 
 
@@ -337,13 +413,8 @@ def quota_headroom(config: Config, ledger: Ledger) -> tuple[int | None, int]:
 
     for name in config.search_order:
         try:
-            provider = get_search_provider(
-                name,
-                api_key=config.youtube_api_key,
-                quota=ledger,
-                daily_units=config.youtube_daily_units,
-            )
-        except (KeyError, ProviderUnavailable):
+            provider = _provider(config, ledger, name)
+        except (PermanentError, ProviderUnavailable):
             # An unconfigured or unknown provider cannot answer, so it cannot be
             # the free fallback either. Skipped rather than treated as unmetered.
             continue

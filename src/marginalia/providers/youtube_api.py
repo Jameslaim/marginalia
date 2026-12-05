@@ -193,6 +193,36 @@ class YouTubeApiProvider:
         """
         return self._units_spent
 
+    def describe(self, video_ids: list[str]) -> dict[str, SearchResult]:
+        """Full metadata for IDs another provider found: 1 unit per 50 IDs.
+
+        What lets a provider that finds IDs but not the facts the judge reads —
+        duration, channel, publish date, captions — hand back the same shape
+        this provider does (rule 4's corollary). One batched ``videos.list`` per
+        fifty IDs, charged to this provider's daily quota exactly as its own
+        details call is, so the quota table stays the one record of units.
+
+        Raises what ``_call`` raises; the caller decides whether a result
+        without details is still worth returning. An ID absent from the reply
+        is a video the API no longer serves (deleted, private), and is absent
+        from the returned map.
+        """
+        self._units_spent = 0
+        described: dict[str, SearchResult] = {}
+        unique = list(dict.fromkeys(video_ids))
+        for start in range(0, len(unique), _MAX_PAGE):
+            payload = self._call(
+                "videos",
+                VIDEOS_COST,
+                part="snippet,contentDetails,statistics",
+                id=",".join(unique[start : start + _MAX_PAGE]),
+            )
+            for item in _items(payload):
+                video_id = _video_id(item)
+                if video_id:
+                    described[video_id] = self._to_result(item, {video_id: item})
+        return described
+
     # -- internals ---------------------------------------------------------
 
     def _details(self, video_ids: list[str]) -> dict[str, dict[str, Any]]:

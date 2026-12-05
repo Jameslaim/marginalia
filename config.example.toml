@@ -23,6 +23,20 @@ search_order = ["youtube_api", "ytdlp_search"]
 # provider.
 # youtube_daily_units = 10000
 
+# Optional: Exa (exa.ai) as a second way of finding videos. It searches the web
+# by meaning, limited to youtube.com, and finds mostly different videos from
+# YouTube's own search (measured: 200 of 213 had never been returned by it), at
+# about $0.007 a search, with looser relevance that the judges filter. With a
+# YouTube key, one videos.list call (1 unit per 50 videos) fills in duration,
+# channel and captions. It applies a date cutoff and no other filter.
+#
+# search_also runs each source named on every query *beside* the chain's
+# answer, adding its candidates after the chain's. "exa" can also go in
+# search_order, as a primary or an overflow. Leave the key unset to read
+# EXA_API_KEY from the environment instead.
+# search_also = ["exa"]
+# exa_api_key = ""
+
 [llm]
 # The model provider. Swapping is these three values and no code — see
 # "Swapping the model provider" in README.md. Any OpenAI-compatible endpoint

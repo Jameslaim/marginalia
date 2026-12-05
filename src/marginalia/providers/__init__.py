@@ -49,7 +49,7 @@ def known_providers() -> tuple[str, ...]:
 
 
 def known_search_providers() -> tuple[str, ...]:
-    return ("youtube_api", "ytdlp_search")
+    return ("youtube_api", "ytdlp_search", "exa")
 
 
 def get_provider(name: str) -> TranscriptProvider:
@@ -67,12 +67,28 @@ def get_search_provider(
     api_key: str | None = None,
     quota: QuotaLedger | None = None,
     daily_units: int | None = None,
+    exa_api_key: str | None = None,
 ) -> SearchProvider:
     """Instantiate a search provider by name.
 
     Raises ``KeyError`` if unknown, and :class:`ProviderUnavailable` if the
     provider exists but has nothing to run with — a missing API key.
+
+    ``api_key`` is the YouTube Data API key. ``exa`` uses it too, when present,
+    for the one ``videos.list`` that fills in what Exa does not return.
     """
+    if name == "exa":
+        from .exa import ExaSearchProvider
+        from .youtube_api import DEFAULT_DAILY_UNITS, YouTubeApiProvider
+
+        describer = None
+        if api_key:
+            describer = YouTubeApiProvider(
+                api_key,
+                quota=quota,
+                daily_units=DEFAULT_DAILY_UNITS if daily_units is None else daily_units,
+            )
+        return ExaSearchProvider(exa_api_key, describer=describer)
     if name == "youtube_api":
         from .youtube_api import DEFAULT_DAILY_UNITS, YouTubeApiProvider
 

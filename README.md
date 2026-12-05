@@ -90,8 +90,8 @@ src/marginalia/
 ├── enrich/                Note generation, timestamp snapping, and marker utilities
 ├── flow/                  Orchestration workflows: acquire, brief, discover, doctor, export,
 │                          refetch, repair, search, store, web_context
-├── providers/             External integrations: youtube_api, ytdlp, ytdlp_search, chapters,
-│                          host_search
+├── providers/             External integrations: youtube_api, ytdlp, ytdlp_search, exa,
+│                          chapters, host_search
 └── prompts/               Bundled Markdown prompt templates (including nested judge/, plan/,
                            and territory/ prompts)
 ```
@@ -138,6 +138,7 @@ Nothing under `answers/`, `exports/`, or `logs/` stores raw transcript or note t
     discovery judging, note generation, and Q&A).
   - A YouTube Data API v3 key (optional; without one, search falls back to
     `ytdlp_search`).
+  - An [Exa](https://exa.ai) API key, only for [opt-in Exa search](#optional-exa-search).
 
 ---
 
@@ -229,11 +230,28 @@ See `.env.example` for all supported environment variables:
 | --- | --- | --- |
 | `MARGINALIA_LLM_API_KEY` | Yes (unless `llm.api_key` is set) | API key for the configured LLM provider |
 | `YOUTUBE_API_KEY` | No | YouTube Data API v3 key; omit to use `ytdlp_search` |
+| `EXA_API_KEY` | No | API key for opt-in Exa search |
 | `MARGINALIA_CONFIG` | No | Explicit path to `config.toml` |
 | `MARGINALIA_PYTHON` | No | Explicit Python 3.11+ path for `bin/marg` wrappers |
 
 When both a config file key and an environment variable are set, the config file value
 takes precedence. Setting secrets via environment variables is recommended.
+
+### Optional Exa search
+
+Exa is off by default. To add it alongside the existing YouTube search, set
+`EXA_API_KEY` in your environment and add this to the existing `[providers]`
+section of your `config.toml`:
+
+```toml
+search_also = ["exa"]
+```
+
+Exa searches youtube.com and appends its candidates after the primary search
+results. It supports a publication date cutoff. You can also put `"exa"` in
+`search_order` to use it as part of the primary and fallback chain.
+To turn Exa off, remove it from both lists. An API key by itself leaves the
+search providers unchanged.
 
 ### Swapping the model provider
 

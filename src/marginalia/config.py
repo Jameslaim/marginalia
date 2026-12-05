@@ -41,6 +41,7 @@ DEFAULT_DAILY_UNITS = 10_000
 # is the thing the user edited on purpose; the variable is the fallback for
 # machines where a secret should not sit in a file.
 API_KEY_ENV = "YOUTUBE_API_KEY"
+EXA_API_KEY_ENV = "EXA_API_KEY"
 
 # Deliberately provider-neutral. The model provider is temporary — naming the
 # variable after one provider would bake today's choice into tomorrow's setup.
@@ -450,6 +451,10 @@ class Config:
     ask: AskConfig
     path: Path
     created: bool
+    # Exa's key, and the providers run on every query *beside* the chain's
+    # answer. Last, with defaults, so a Config built without them is unchanged.
+    exa_api_key: str | None = None
+    search_also: tuple[str, ...] = ()
 
 
 def example_text() -> str:
@@ -496,6 +501,8 @@ def load_config() -> Config:
         ask=_ask(data, chosen),
         path=chosen,
         created=created,
+        exa_api_key=_exa_api_key(providers, chosen),
+        search_also=_search_also(providers, chosen),
     )
 
 
@@ -561,6 +568,28 @@ def _api_key(providers: dict, config_path: Path) -> str | None:
         raise ConfigError(f"providers.youtube_api_key must be a string in {config_path}")
     key = (raw or "").strip() or os.environ.get(API_KEY_ENV, "").strip()
     return key or None
+
+
+def _exa_api_key(providers: dict, config_path: Path) -> str | None:
+    raw = providers.get("exa_api_key")
+    if raw is not None and not isinstance(raw, str):
+        raise ConfigError(f"providers.exa_api_key must be a string in {config_path}")
+    key = (raw or "").strip() or os.environ.get(EXA_API_KEY_ENV, "").strip()
+    return key or None
+
+
+def _search_also(providers: dict, config_path: Path) -> tuple[str, ...]:
+    """Providers searched beside the chain on every query. Empty by default.
+
+    Unlike the orders, empty is allowed and is the default: it means no
+    second source, which is how every run behaved before this key existed.
+    """
+    raw = providers.get("search_also")
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ConfigError(f"providers.search_also must be a list of strings in {config_path}")
+    return tuple(dict.fromkeys(raw))
 
 
 def _daily_units(providers: dict, config_path: Path) -> int:
