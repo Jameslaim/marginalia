@@ -143,27 +143,34 @@ Nothing under `answers/`, `exports/`, or `logs/` stores raw transcript or note t
 
 ## Installation
 
-Clone the repository and install in editable mode inside a virtual environment:
+With Git and Python 3.11+ installed, clone this repository:
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Jameslaim/marginalia.git
 cd marginalia
-python -m venv .venv
 ```
 
-Activate the virtual environment and install dependencies:
+**Install from this checkout.** `pip install marginalia` installs an unrelated
+[Markdown vault toolkit on PyPI](https://pypi.org/project/marginalia/).
+
+Create a virtual environment and install the CLI in editable mode:
 
 **Linux / macOS:**
 ```bash
+python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+python -m pip install -e .
 ```
 
 **Windows (PowerShell):**
 ```powershell
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+python -m pip install -e .
 ```
+
+The `[dev]` extra adds `pytest` for development. If you plan to run the test
+suite, use `python -m pip install -e ".[dev]"` in the virtual environment.
 
 Verify the installation:
 
@@ -319,8 +326,8 @@ file. `marg ingest` and `marg discover` are not in it: they need YouTube.
 
 You can reproduce the quote verifier offline with zero API keys using a **synthetic**
 transcript/note (`demoVideo01`) and a **local mock OpenAI-compatible HTTP provider**
-(`http.server` on `127.0.0.1`). Save the snippet below as `demo_quote_check.py` (or run
-it via `python -c` after `pip install -e ".[dev]"`):
+(`http.server` on `127.0.0.1`). After completing the [installation](#installation),
+save the snippet below as `demo_quote_check.py`:
 
 ```python
 import json, os, subprocess, sys, threading

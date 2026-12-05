@@ -21,7 +21,7 @@ Key architectural boundaries (enforced by AST tests):
 Requires Python 3.11+.
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Jameslaim/marginalia.git
 cd marginalia
 python -m venv .venv
 source .venv/bin/activate   # Windows PowerShell: .\.venv\Scripts\Activate.ps1
