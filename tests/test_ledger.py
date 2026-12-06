@@ -689,6 +689,30 @@ def _legacy_ledger(path: Path) -> None:
     conn.close()
 
 
+def test_legacy_run_keeps_unknown_cost_on_read_only_open_and_migration(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.db"
+    _legacy_ledger(path)
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "INSERT INTO runs (run_id, topic, brief, started_at, finished_at, model, "
+        "input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("old-run", "caching", "sample", "2026-01-01", "2026-01-02", "old-model", 100_000, 5_000),
+    )
+    conn.commit()
+    conn.close()
+
+    before = path.read_bytes()
+    with Ledger(path, read_only=True) as readonly:
+        assert readonly.list_runs()[0].estimated_cost_usd is None
+    assert path.read_bytes() == before
+
+    with Ledger(path) as migrated:
+        saved = migrated.get_run("old-run")
+        assert saved.estimated_cost_usd is None
+        assert (saved.model, saved.input_tokens, saved.output_tokens) == ("old-model", 100_000, 5_000)
+        assert migrated._conn.execute("SELECT estimated_cost_usd FROM runs").fetchone()[0] is None
+
+
 def test_the_old_vocabulary_migrates_in_place(tmp_path: Path) -> None:
     """`stored` -> `has_transcript`, `rejected` -> `seen`. Nothing else moves.
 

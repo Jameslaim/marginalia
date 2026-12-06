@@ -210,7 +210,7 @@ def test_the_report_says_what_the_run_did(config, ledger, library) -> None:
     assert "| candidates seen | 17 |" in report
     assert "| videos stored | 2 |" in report
     assert "| tokens | 100000 in, 5000 out |" in report
-    assert "estimated cost" in report
+    assert "| estimated cost | original estimate was not recorded |" in report
 
 
 def test_the_report_is_round_by_round(config, ledger, library) -> None:
@@ -287,6 +287,7 @@ def test_a_run_that_never_finished_says_so_before_any_number(config, ledger, lib
     report = read(library, "report.md")
 
     assert "never — the run did not complete" in report
+    assert "| estimated cost | original estimate was not recorded |" in report
     assert "every number above is whatever had been reached" in report
 
 

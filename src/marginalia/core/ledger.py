@@ -214,6 +214,7 @@ CREATE TABLE IF NOT EXISTS runs (
   requests_made   INTEGER NOT NULL DEFAULT 0,
   input_tokens    INTEGER NOT NULL DEFAULT 0,
   output_tokens   INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd REAL,
   stopped_because TEXT,
   territory_map     TEXT,        -- the map B4 worked from, stored whole
   territory_version TEXT,
@@ -379,6 +380,7 @@ CREATE INDEX IF NOT EXISTS idx_exhausted_gaps ON exhausted_gaps(topic, brief_ver
 _ADDITIVE_COLUMNS: tuple[tuple[str, str, str], ...] = (
     # Why a run stopped, in words. NULL on every run before it existed.
     ("runs", "stop_detail", "TEXT"),
+    ("runs", "estimated_cost_usd", "REAL"),
     ("decisions", "run_id", "TEXT"),
     ("decisions", "model", "TEXT"),
     # M5. A library of transcripts that predates notes is exactly the library
@@ -634,6 +636,7 @@ class RunRow:
     # JSON: draft_attempts, draft_problems, review_problem, final_is.
     brief_outcome: str | None = None
     stop_detail: str | None = None
+    estimated_cost_usd: float | None = None
 
     @classmethod
     def from_sqlite(cls, row: sqlite3.Row) -> RunRow:
@@ -1773,6 +1776,7 @@ class Ledger:
         output_tokens: int,
         stopped_because: str,
         stop_detail: str | None = None,
+        estimated_cost_usd: float | None = None,
     ) -> RunRow:
         with self._conn:
             cursor = self._conn.execute(
@@ -1785,6 +1789,7 @@ class Ledger:
                     requests_made   = ?,
                     input_tokens    = ?,
                     output_tokens   = ?,
+                    estimated_cost_usd = ?,
                     stopped_because = ?,
                     stop_detail     = ?
                 WHERE run_id = ?
@@ -1797,6 +1802,7 @@ class Ledger:
                     requests_made,
                     input_tokens,
                     output_tokens,
+                    estimated_cost_usd,
                     stopped_because,
                     stop_detail,
                     run_id,

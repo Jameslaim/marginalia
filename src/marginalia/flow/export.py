@@ -113,6 +113,11 @@ def render_report(
     """
     rounds = sorted({query.round for query in queries})
     by_round = {plan.round: plan for plan in plans}
+    estimate = (
+        f"${run.estimated_cost_usd:.4f}"
+        if run.estimated_cost_usd is not None
+        else "original estimate was not recorded"
+    )
     lines = [
         f"# {run.topic}",
         "",
@@ -133,7 +138,7 @@ def render_report(
         f"| videos stored | {run.videos_stored} |",
         f"| model requests | {run.requests_made} |",
         f"| tokens | {run.input_tokens} in, {run.output_tokens} out |",
-        f"| estimated cost | ${config.llm.cost_usd(run.input_tokens, run.output_tokens):.4f} |",
+        f"| estimated cost | {estimate} |",
         "",
     ]
 

@@ -72,6 +72,7 @@ from marginalia.core.ledger import (
     skip_reason,
 )
 from marginalia.core.library import Library
+from marginalia.flow.export import export_run
 from marginalia.llm import LlmClient
 from marginalia.providers.base import (
     PermanentError,
@@ -1088,6 +1089,31 @@ def test_the_run_records_what_it_cost(config, ledger, library, client, searches)
     outcome = run(config, ledger, library, client, FakeJudge(), max_rounds=1)
 
     assert outcome.cost_usd == pytest.approx(18.0)
+
+
+@pytest.mark.parametrize("input_rate,output_rate,expected", [(1, 5, 0.125), (0, 0, 0.0)])
+def test_export_keeps_the_finished_runs_estimate(
+    config, ledger, library, client, searches, input_rate, output_rate, expected
+) -> None:
+    rates = replace(config.llm, input_per_million=input_rate, output_per_million=output_rate)
+    config = replace(config, llm=rates)
+    client.usage = Usage(requests=1, input_tokens=100_000, output_tokens=5_000)
+    outcome = run(config, ledger, library, client, FakeJudge(), max_rounds=1)
+
+    # Reopen the ledger as a subsequent CLI invocation would.
+    with Ledger(library.ledger_path) as reopened:
+        saved = reopened.get_run(outcome.run_id)
+        assert saved.estimated_cost_usd == expected
+        exported = export_run(config, reopened, library, outcome.run_id)
+        report_file = exported.directory / "report.md"
+        original = report_file.read_text(encoding="utf-8")
+        assert f"| estimated cost | ${expected:.4f} |" in original
+        assert f"| model | {client.model} |" in original
+        assert "| tokens | 100000 in, 5000 out |" in original
+
+        new_model = replace(rates, model="other-model", input_per_million=10, output_per_million=50)
+        export_run(replace(config, llm=new_model), reopened, library, outcome.run_id)
+        assert report_file.read_text(encoding="utf-8") == original
 
 
 # -- fetch pacing -----------------------------------------------------------

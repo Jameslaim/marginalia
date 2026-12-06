@@ -405,6 +405,7 @@ def discover(
             requests_made=run.requests,
             input_tokens=run.input_tokens,
             output_tokens=run.output_tokens,
+            estimated_cost_usd=run.cost_usd,
             stopped_because=run.stopped_because or "incomplete",
         )
     return run
