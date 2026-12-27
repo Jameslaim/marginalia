@@ -50,6 +50,14 @@ class _Shape(NamedTuple):
 
 
 _ERROR_SHAPES: tuple[_Shape, ...] = (
+    # -- the session is refused, not the video -------------------------------
+    # YouTube words both as "Video unavailable. ...", so they go before the
+    # permanent shapes. Read as permanent, an hour's rate limit writes off
+    # every video asked for during it, and no run stops: only transient
+    # failures count toward `FAILURE_STREAK`.
+    _Shape("rate-limited by youtube", "rate limited", False),
+    _Shape("available, try again later", "rate limited", False),
+    _Shape("requiring a captcha challenge", "bot check", False),
     # -- permanent -----------------------------------------------------------
     _Shape("this video is private", "private", True),
     _Shape("private video", "private", True),
