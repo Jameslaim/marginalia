@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from marginalia.config import ConfigError, load_config
+from marginalia.config import ConfigError, example_text, library_root, load_config
 
 
 def write(tmp_path: Path, body: str, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -454,3 +454,62 @@ def test_an_empty_library_path_is_refused_not_defaulted(tmp_path, monkeypatch) -
 
     with pytest.raises(ConfigError, match="library.path"):
         load_config()
+
+
+# -- a Windows path in the file ---------------------------------------------
+
+# TOML reads `\` in a double-quoted string as an escape, so the path Explorer
+# copies fails in one of two ways: some do not parse, and some parse into a
+# different path.
+UNPARSEABLE_PATHS = [r"C:\Users\me\marginalia", r"D:\Videos\library"]
+MISREAD_PATHS = [r"D:\notes\transcripts", r"D:\backup"]
+
+
+@pytest.mark.parametrize("read", [load_config, library_root])
+@pytest.mark.parametrize("windows_path", UNPARSEABLE_PATHS + MISREAD_PATHS)
+def test_a_double_quoted_windows_path_is_refused_with_the_way_to_write_it(
+    tmp_path, monkeypatch, windows_path: str, read
+) -> None:
+    """`D:\\notes` used to load as `D:`, a newline and `otes`, and the library
+    was opened there. Both readers of the file must refuse it (rule 25)."""
+    path = write(tmp_path, f'[library]\npath = "{windows_path}"\n' + LLM, monkeypatch)
+    with pytest.raises(ConfigError) as caught:
+        read()
+    message = str(caught.value)
+
+    assert str(path) in message
+    assert "single quotes" in message
+    assert "forward slashes" in message
+
+
+@pytest.mark.parametrize("read", [load_config, library_root])
+def test_a_config_that_is_not_utf8_is_an_error_naming_the_file(
+    tmp_path, monkeypatch, read
+) -> None:
+    """Windows PowerShell 5.1 writes UTF-16 with `>`. That raised a bare
+    UnicodeDecodeError, which names neither the file nor the encoding wanted."""
+    path = tmp_path / "config.toml"
+    path.write_bytes((BASE.format(path="library") + LLM).encode("utf-16"))
+    monkeypatch.setenv("MARGINALIA_CONFIG", str(path))
+    with pytest.raises(ConfigError) as caught:
+        read()
+
+    assert str(path) in str(caught.value)
+    assert "UTF-8" in str(caught.value)
+
+
+@pytest.mark.parametrize("read", [load_config, library_root])
+def test_an_ordinary_syntax_error_says_nothing_about_windows(tmp_path, monkeypatch, read) -> None:
+    """The shipped example's comment holds a backslash; only the user's lines count."""
+    write(tmp_path, example_text() + "\n[library\n", monkeypatch)
+    with pytest.raises(ConfigError) as caught:
+        read()
+    assert "Windows" not in str(caught.value)
+
+
+def test_a_single_quoted_native_path_is_taken_as_written(tmp_path, monkeypatch) -> None:
+    """The form the error recommends. On Windows this path has backslashes."""
+    library = tmp_path / "notes" / "transcripts"
+    write(tmp_path, f"[library]\npath = '{library}'\n" + LLM, monkeypatch)
+    assert load_config().library_path == library
+    assert library_root() == library

@@ -206,6 +206,9 @@ base_url = "https://api.example.com"   # 2. OpenAI-compatible API base URL (no d
 model = "your-model-name"              # 3. Model identifier (no default by design)
 ```
 
+On Windows, write the library path in single quotes (`'D:\notes'`) or with forward
+slashes (`"D:/notes"`). In double quotes, TOML reads a backslash as an escape.
+
 `base_url` and `model` intentionally have no defaults so the tool never silently sends
 requests to a vendor you did not choose.
 
