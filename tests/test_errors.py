@@ -45,6 +45,15 @@ TRANSIENT = [
     ("certificate verify failed: unable to get local issuer certificate", "tls error"),
     ("Unable to download webpage: HTTP Error 503: Service Unavailable", "server error"),
     ("ERROR: [youtube] xxx: Failed to extract any player response", "extraction failed"),
+    # Refusals of the whole session, worded as though the video were gone.
+    ("ERROR: [youtube] xxx: Video unavailable. This content isn't available, try again later. "
+     "The current session has been rate-limited by YouTube for up to an hour. It is recommended "
+     "to use `-t sleep` to add a delay between video requests to avoid exceeding the rate limit.",
+     "rate limited"),
+    ("ERROR: [youtube] xxx: Video unavailable. This content isn\u2019t available, try again later",
+     "rate limited"),
+    ("ERROR: [youtube] xxx: Video unavailable. YouTube is requiring a captcha challenge "
+     "before playback", "bot check"),
 ]
 
 

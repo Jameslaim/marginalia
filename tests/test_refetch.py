@@ -14,6 +14,8 @@ invisible error with extra steps.
 from __future__ import annotations
 
 import logging
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -32,6 +34,7 @@ from marginalia.core.ledger import Ledger
 from marginalia.core.library import Library
 from marginalia.flow.refetch import refetch
 from marginalia.providers.base import PermanentError, TransientError
+from marginalia.providers.ytdlp import YtDlpProvider
 
 A, B, C = "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"
 
@@ -154,6 +157,44 @@ def test_a_throttle_stops_the_run_and_leaves_everything_retryable(
     for video_id in ids:
         row = ledger.get(video_id)
         assert row.status == "failed" and row.fail_kind == "transient"
+
+
+def test_a_session_rate_limit_condemns_no_video(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    """YouTube words its hour-long session limit as "Video unavailable". Read as
+    the video's own fault it is `permanent`, which nothing retries and which
+    never counts toward the streak — so a run would walk the whole backlog and
+    write off every video in it."""
+
+    class YoutubeDL:
+        def __init__(self, _options):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def extract_info(self, url, download=False):
+            asked.append(url)
+            raise RuntimeError(
+                "ERROR: [youtube] xxx: Video unavailable. This content isn't available, try "
+                "again later. The current session has been rate-limited by YouTube for up to "
+                "an hour."
+            )
+
+    asked: list[str] = []
+    module = types.ModuleType("yt_dlp")
+    module.YoutubeDL = YoutubeDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+    ids = [f"aaaaaaaaaa{n}" for n in range(1, 7)]
+    config, ledger, library = build(tmp_path, ids)
+
+    outcome = run(config, ledger, library, YtDlpProvider())
+
+    assert {ledger.get(video_id).fail_kind for video_id in ids} == {"transient"}
+    assert outcome.stopped_because == STOP_THROTTLED
+    assert len(asked) == 3, "stopped at the streak, did not walk the rest"
 
 
 def test_a_success_resets_the_streak(tmp_path):
