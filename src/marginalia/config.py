@@ -274,6 +274,14 @@ search_order = ["youtube_api", "ytdlp_search"]
 """
 
 
+# TOML reads a backslash in a double-quoted string as an escape, so a path pasted
+# from Explorer either does not parse or parses into a different path.
+_WINDOWS_PATH_HINT = (
+    "Write a Windows path in single quotes ('D:\\notes') or with forward slashes "
+    '("D:/notes")'
+)
+
+
 class ConfigError(RuntimeError):
     """The configuration file exists but cannot be used."""
 
@@ -477,11 +485,7 @@ def load_config() -> Config:
             raise ConfigError(f"could not create config at {chosen}: {exc}") from exc
         created = True
 
-    try:
-        # utf-8-sig: Windows editors write a BOM, and tomllib rejects one.
-        data = tomllib.loads(chosen.read_text(encoding="utf-8-sig"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ConfigError(f"could not read config at {chosen}: {exc}") from exc
+    data = _read(chosen)
 
     providers = data.get("providers") or {}
     return Config(
@@ -513,11 +517,31 @@ def library_root(*, default_if_missing: bool = False) -> Path:
                 raise ConfigError(f"MARGINALIA_CONFIG does not point to a file: {candidates[0]}")
             return _library_path({}, candidates[-1])
         raise ConfigError("no config file found; run a command such as `marg list` to create one")
-    try:
-        data = tomllib.loads(chosen.read_text(encoding="utf-8-sig"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise ConfigError(f"could not read config at {chosen}: {exc}") from exc
+    data = _read(chosen)
     return _library_path(data, chosen)
+
+
+def _read(config_path: Path) -> dict:
+    """Parse the file. The one reader, so `load_config` and `library_root`
+    refuse the same files with the same words."""
+    try:
+        # utf-8-sig: Windows editors write a BOM, and tomllib rejects one.
+        text = config_path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(
+            f"could not read config at {config_path}: it is not UTF-8 text; save it as UTF-8"
+        ) from exc
+    except OSError as exc:
+        raise ConfigError(f"could not read config at {config_path}: {exc}") from exc
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        # Comments aside: the shipped example's own comment shows a backslash.
+        escaped = any(
+            "\\" in line for line in text.splitlines() if not line.lstrip().startswith("#")
+        )
+        hint = f". {_WINDOWS_PATH_HINT}" if escaped else ""
+        raise ConfigError(f"could not read config at {config_path}: {exc}{hint}") from exc
 
 
 def _candidates() -> list[Path]:
@@ -535,6 +559,13 @@ def _library_path(data: dict, config_path: Path) -> Path:
     # user had just tried to point somewhere else.
     if not isinstance(raw, str) or not raw.strip():
         raise ConfigError(f"library.path must be a non-empty string in {config_path}")
+    # "D:\notes" parses, as `D:`, a newline and `otes`. No real path holds a
+    # control character, so one here is an escape nobody meant.
+    if any(ord(char) < 32 for char in raw):
+        raise ConfigError(
+            f"library.path was read as {raw!r}, with a backslash taken as an escape, "
+            f"in {config_path}. {_WINDOWS_PATH_HINT}"
+        )
     path = Path(raw).expanduser()
     if not path.is_absolute():
         path = config_path.parent / path

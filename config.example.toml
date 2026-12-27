@@ -3,6 +3,8 @@
 
 [library]
 # Where transcripts and the ledger live. Never inside the git repository.
+# On Windows, write the path in single quotes ('D:\notes') or with forward
+# slashes ("D:/notes"): in double quotes a backslash starts an escape.
 path = "~/.marginalia/library"
 
 [providers]
