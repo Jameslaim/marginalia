@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+import sys
 import threading
 import time
 import traceback
@@ -120,7 +121,8 @@ class LlmRequestTooLarge(LlmError):
 
 
 class LlmUnavailable(LlmConfigError):
-    """No API key is configured, so there is nothing to call.
+    """No API key is configured, or the client library is not installed, so
+    there is nothing to call.
 
     A subclass, because both are "you must fix this" and neither is worth
     retrying. The distinction survives in the message rather than the control
@@ -533,8 +535,12 @@ class LlmClient:
             )
         try:
             from openai import OpenAI
-        except ImportError as exc:  # pragma: no cover - dependency is declared
-            raise LlmError("the openai package is required for model calls") from exc
+        except ImportError as exc:
+            # Not a plain `LlmError`: that is retried, and reported by class only.
+            raise LlmUnavailable(
+                f"the openai package could not be imported by {sys.executable}; run "
+                "`python -m pip install -e .` in the marginalia checkout with that Python"
+            ) from exc
 
         self._client = OpenAI(
             base_url=self.config.base_url,

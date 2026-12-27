@@ -22,7 +22,8 @@ Contract for ``SearchProvider.search``:
 * raises :class:`QuotaExhausted` when the daily allowance is spent — the
   caller falls through to the next provider
 * raises :class:`ProviderUnavailable` when the provider cannot run here at all
-  (no API key configured) — the caller also falls through, and names the reason
+  (no API key configured, or its library is not installed) — the caller also
+  falls through, and names the reason
 * raises :class:`TransientError` for network failures — fall through
 * raises :class:`PermanentError` for a bad query or a rejected key — these
   surface, because falling through would hide a mistake the user must fix
@@ -76,7 +77,8 @@ class QuotaExhausted(ProviderError):
 
 
 class ProviderUnavailable(ProviderError):
-    """The provider cannot run in this environment — typically no API key.
+    """The provider cannot run in this environment — typically no API key, or
+    the library it needs is not installed.
 
     Distinct from :class:`PermanentError` on purpose, and reviewed as such —
     **do not collapse the two.**
