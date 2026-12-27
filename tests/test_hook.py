@@ -15,6 +15,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -162,6 +164,91 @@ def test_malformed_json_is_let_through(
     monkeypatch.setattr("sys.stdin", io.StringIO("not json at all"))
     assert main(["guard-write"]) == EXIT_OK
     assert "guard-write" in capsys.readouterr().err
+
+
+# -- the event is UTF-8, whatever the console is ----------------------------
+
+
+def guard_bytes(raw: bytes, encoding: str, monkeypatch: pytest.MonkeyPatch) -> int:
+    """Hand the guard raw bytes on a stdin whose text layer uses `encoding`."""
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(raw), encoding=encoding))
+    return main(["guard-write"])
+
+
+def as_sent(event: dict) -> bytes:
+    """The editor writes non-ASCII characters as UTF-8, not as `\\u` escapes."""
+    return json.dumps(event, ensure_ascii=False).encode("utf-8")
+
+
+def library_under(folder: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / folder / "library"
+    config = tmp_path / "config.toml"
+    config.write_text(f'[library]\npath = "{root.as_posix()}"\n', encoding="utf-8")
+    monkeypatch.setenv("MARGINALIA_CONFIG", str(config))
+    return root
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1252", "cp1251", "cp932"])
+@pytest.mark.parametrize("folder", ["Jürgen", "Łukasz", "资料"])
+def test_a_library_under_a_non_ascii_folder_is_guarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str, encoding: str
+) -> None:
+    """The default library is under the home directory, so on Windows an
+    accented user name was enough to switch the guard off in silence."""
+    root = library_under(folder, tmp_path, monkeypatch)
+    raw = as_sent(write_event(root / "ledger.db"))
+
+    assert guard_bytes(raw, encoding, monkeypatch) == EXIT_BLOCKED
+
+
+def test_the_text_being_written_cannot_switch_the_guard_off(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A closing curly quote is `e2 80 9d`, and cp1252 has no character for 9d."""
+    raw = as_sent(write_event(library / "ledger.db", content="a “quoted” word"))
+
+    assert guard_bytes(raw, "cp1252", monkeypatch) == EXIT_BLOCKED
+
+
+def test_curly_quotes_in_a_write_elsewhere_raise_no_hook_error(
+    library: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    raw = as_sent(write_event(library.parent / "essay.md", content="a “quoted” word"))
+
+    assert guard_bytes(raw, "cp1252", monkeypatch) == EXIT_OK
+    assert capsys.readouterr().err == ""
+
+
+def test_input_that_is_not_utf8_is_let_through(
+    library: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    raw = b'{"tool_input": {"file_path": "\xff\xfe\xfa"}}'
+
+    assert guard_bytes(raw, "utf-8", monkeypatch) == EXIT_OK
+    assert "guard-write" in capsys.readouterr().err
+
+
+def test_a_real_process_reads_the_event_as_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through a real pipe, as the hook runs. UTF-8 mode is off, so on Windows
+    stdin has the console default that caused this."""
+    root = library_under("Łukasz Ágnes", tmp_path, monkeypatch)
+    source = Path(__file__).resolve().parents[1] / "src"
+    env = {**os.environ, "PYTHONPATH": str(source), "PYTHONUTF8": "0"}
+    env.pop("PYTHONIOENCODING", None)
+    if os.name != "nt":
+        env["PYTHONIOENCODING"] = "cp1252"
+
+    done = subprocess.run(
+        [sys.executable, "-m", "marginalia.cli", "guard-write"],
+        input=as_sent(write_event(root / "ledger.db")),
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+
+    assert done.returncode == EXIT_BLOCKED, done.stderr.decode("utf-8", "replace")
 
 
 # -- the guard does not depend on the model section -------------------------

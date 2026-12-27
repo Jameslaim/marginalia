@@ -2217,9 +2217,8 @@ def _cmd_guard_write(args: argparse.Namespace) -> int:
     edit in the repository: that failure is loud, constant, and unrelated to
     the library. The narrow rule it enforces is worth less than the session.
     """
-    raw = args.stdin.read() if args.stdin is not None else sys.stdin.read()
     try:
-        event = json.loads(raw or "{}")
+        event = json.loads(_hook_input(args.stdin or sys.stdin) or "{}")
         target = _hook_target(event)
         if target is None:
             return EXIT_OK
@@ -2239,6 +2238,19 @@ def _cmd_guard_write(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     return EXIT_BLOCKED
+
+
+def _hook_input(stream: Any) -> str | bytes:
+    """The hook event as bytes, for ``json.loads`` to decode as UTF-8.
+
+    The event arrives as UTF-8, and text-mode stdin decodes it with the locale's
+    encoding — cp1252 on much of Windows. Read that way, ``C:/Users/Jürgen``
+    became ``C:/Users/JÃ¼rgen`` and matched no library, and one curly quote in
+    the text being written raised before the path was looked at. Either way the
+    write went through.
+    """
+    buffer = getattr(stream, "buffer", None)
+    return stream.read() if buffer is None else buffer.read()
 
 
 def _hook_target(event: dict[str, Any]) -> Path | None:
