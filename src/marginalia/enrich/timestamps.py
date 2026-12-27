@@ -59,10 +59,10 @@ __all__ = [
 # A cue line: "[00:01:33.500 --> 00:01:36.000] some words".
 _CUE_RE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s*-->[^\]]*\]\s*(.*)$")
 
-# A cited timestamp inside a note: 9:33, 00:09:33, 00:00:17.030.
+# A cited timestamp inside a note: 9:33, 116:24, 00:09:33, 00:00:17.030.
 # Guarded on both sides so "$4", "1.25x" and "95/5" cannot match, and so the
 # hour group of an already-full timestamp is not mistaken for minutes.
-_TS_RE = re.compile(r"(?<![\d.:])(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?:\.(\d{1,3}))?(?![\d:])")
+_TS_RE = re.compile(r"(?<![\d.:])(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?:\.(\d{1,3}))?(?![\d:])")
 
 # Inference the note-writer added. Never transcript text, so never an anchor —
 # matching on it would locate the note's own reasoning inside the video.
@@ -129,7 +129,7 @@ _MAX_PASSES = 5
 # a model wrote, including the shapes the snapper refuses — or a malformed
 # reading is not left alone but invisible. One note wrote seconds:hundredths in
 # an hours:minutes:seconds shape (a field of 60 or more, which `_TS_RE` cannot
-# match) and minutes past 99 (which it cannot see either): 16 of its 63 readings
+# match) and minutes past 99 (which it could not see then): 16 of its 63 readings
 # were never parsed, and the other 47 fell past the end of the video.
 #
 # Two-digit fields after the first colon, so a ratio such as 100:1 or 16:9 is

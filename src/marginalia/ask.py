@@ -207,8 +207,9 @@ _DASHES = str.maketrans(
 _GROUP_RE = re.compile(r"[\[(]([^\[\]()]{1,400})[\])]")
 
 # MM:SS or HH:MM:SS, optional milliseconds. Guarded so "$4", "1.25x" and a
-# ratio like "2:1" cannot match.
-_TS_RE = re.compile(r"(?<![\d.:])(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?:\.\d{1,3})?(?![\d:])")
+# ratio like "2:1" cannot match. Minutes run past 99: the note writer is handed
+# chapter times in that shape (`116:24`), and the answer copies the note's.
+_TS_RE = re.compile(r"(?<![\d.:])(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?:\.\d{1,3})?(?![\d:])")
 
 # Fallback when no ledger is available (unit tests, mostly). Shape only.
 _ID_SHAPE_RE = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -278,7 +279,7 @@ _ID_SHAPE_PREFIX_RE = re.compile(r"[A-Za-z0-9_-]{8,11}")
 # because every 10–13-character token anywhere in a bracket was read as an id.
 _CITED_TOKEN_RE = re.compile(
     r"(?:^|[;,])\s*([A-Za-z0-9_-]{10,13})(?![A-Za-z0-9_-])"
-    r"\s*(?:[:,;@-]|\bat\b)?\s*(?=\d{1,2}:[0-5]\d)"
+    r"\s*(?:[:,;@-]|\bat\b)?\s*(?=\d{1,3}:[0-5]\d)"
 )
 _BRACKET_HEAD_RE = re.compile(
     r"^\s*([A-Za-z0-9_-]{10,13})(?![A-Za-z0-9_-])"

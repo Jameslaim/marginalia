@@ -39,6 +39,7 @@ from marginalia.contracts import (
     LoadedNote,
 )
 from marginalia.core.library import Library
+from marginalia.enrich.note import _chapter_line
 from marginalia.llm import LlmClient
 
 from conftest import make_ask_config, make_config
@@ -113,6 +114,26 @@ def _unpack(grounding):
 def test_citations_are_parsed_in_both_shapes():
     found = parse_citations(f"first [{A} 09:31] then [{B} 01:02:03] done")
     assert [(c.video_id, c.seconds) for c in found] == [(A, 571), (B, 3723)]
+
+
+def test_a_chapter_time_past_ninety_nine_minutes_survives_as_a_link():
+    """The note writer is handed `116:24` for a chapter at 1:56:24, the note
+    keeps it and the answer copies it. It used to vanish: no link, and nothing
+    in the unparsed count."""
+    chapters = _chapter_line({"chapters": [{"start_ms": 6_984_000, "title": "Eviction"}]})
+    stamp = chapters.removeprefix("CHAPTERS: ").split()[0]
+    assert stamp == "116:24"
+
+    scan = scan_citations(f"as shown [{A} {stamp}]", known=[A])
+
+    assert [(c.video_id, c.seconds) for c in scan.citations] == [(A, 6984)]
+    assert scan.unparsed == []
+
+
+def test_an_unknown_video_past_ninety_nine_minutes_is_reported():
+    scan = scan_citations("[zzzzzzzzzzz 116:24]", known=[A])
+    assert scan.citations == []
+    assert scan.unparsed == ["zzzzzzzzzzz 116:24"]
 
 
 def test_deep_link_seconds_match_the_cited_timestamp():
@@ -1778,6 +1799,7 @@ def test_words_in_a_commentary_bracket_are_not_cited_ids() -> None:
         "[zzzzzzzzzz9 @ 09:31]",
         "[zzzzzzzzzz9 at 1:02:03]",
         "[zzzzzzzzzz9 - 09:31-10:02]",
+        "[aaaaaaaaaaa 01:00; zzzzzzzzzz9 116:24]",
         "[aaaaaaaaaaa 01:00; zzzzzzzzzz9 02:00]",
     ],
 )

@@ -73,6 +73,7 @@ def test_index_ignores_lines_that_are_not_cues():
         ("at 00:09:33 he says", 573_000, 3),
         ("[00:00:17.030]", 17_030, 3),
         ("(51:39)", 3_099_000, 2),
+        ("at 116:24 he says", 6_984_000, 2),
     ],
 )
 def test_parse_note_timestamps(text, expected_ms, parts):
@@ -84,6 +85,7 @@ def test_parse_note_timestamps(text, expected_ms, parts):
 
 def test_money_and_ratios_are_not_timestamps():
     assert parse_note_timestamps("costs $4 per million, 1.25x, a 95/5 split") == []
+    assert parse_note_timestamps("a 100:1 ratio, 1920:1080, localhost:8080") == []
 
 
 def test_render_preserves_the_shape_it_replaces():
@@ -127,6 +129,18 @@ def test_verbatim_quote_snaps_onto_the_cue_start():
     assert len(changes) == 1
     assert changes[0].after == "00:00:28"
     assert "00:00:28" in updated
+
+
+def test_a_citation_past_ninety_nine_minutes_snaps_in_its_own_shape():
+    index = build_index(
+        cue(6984, 6988, "quadratic eviction happens under memory pressure")
+    )
+    note = '## Verbatim\n- "quadratic eviction happens under memory pressure" (116:27)\n'
+
+    snapped, changes, _ = snap_text(note, index)
+
+    assert "(116:24)" in snapped
+    assert [(c.before, c.after) for c in changes] == [("116:27", "116:24")]
 
 
 def test_snapping_is_idempotent():
