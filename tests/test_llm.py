@@ -387,6 +387,24 @@ def test_a_missing_key_is_reported_as_unconfigured() -> None:
     assert "MARGINALIA_LLM_API_KEY" in str(caught.value)
 
 
+def test_a_missing_openai_package_is_named_and_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every attempt fails identically, so it is not a blip. It was retried four
+    times over 7 seconds and reported as "LlmError at marginalia/llm.py:537"."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "openai", None)  # any import of it now fails
+    slept: list[float] = []
+    instance = LlmClient(make_llm_config(), sleep=slept.append)
+
+    with pytest.raises(LlmUnavailable) as caught:
+        instance.complete("s", "u")
+
+    assert "openai" in str(caught.value) and sys.executable in str(caught.value)
+    assert slept == []
+
+
 def test_an_unreadable_response_is_an_error_not_a_silent_empty_string() -> None:
     instance, _ = client(object())
     with pytest.raises(LlmError):

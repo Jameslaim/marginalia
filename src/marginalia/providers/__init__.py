@@ -10,6 +10,8 @@ of one.
 
 from __future__ import annotations
 
+import sys
+
 from .base import (
     PermanentError,
     ProviderError,
@@ -52,9 +54,26 @@ def known_search_providers() -> tuple[str, ...]:
     return ("youtube_api", "ytdlp_search")
 
 
+def _require_yt_dlp() -> None:
+    """Checked when a provider is chosen, not when it first fetches: a missing
+    package fails every video identically, so it is not a fact about any one."""
+    try:
+        import yt_dlp  # noqa: F401
+    except ImportError as exc:
+        raise ProviderUnavailable(
+            f"the yt-dlp package could not be imported by {sys.executable}; run "
+            "`python -m pip install -e .` in the marginalia checkout with that Python"
+        ) from exc
+
+
 def get_provider(name: str) -> TranscriptProvider:
-    """Instantiate a transcript provider by name. Raises KeyError if unknown."""
+    """Instantiate a transcript provider by name.
+
+    Raises ``KeyError`` if unknown, and :class:`ProviderUnavailable` if the
+    library it needs is not installed.
+    """
     if name == "ytdlp":
+        _require_yt_dlp()
         from .ytdlp import YtDlpProvider
 
         return YtDlpProvider()
@@ -82,6 +101,7 @@ def get_search_provider(
             daily_units=DEFAULT_DAILY_UNITS if daily_units is None else daily_units,
         )
     if name == "ytdlp_search":
+        _require_yt_dlp()
         from .ytdlp_search import YtDlpSearchProvider
 
         return YtDlpSearchProvider()

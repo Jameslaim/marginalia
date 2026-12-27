@@ -13,6 +13,7 @@ Synthetic data and temp libraries only; providers are fakes.
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -163,6 +164,24 @@ def test_a_provider_typo_does_not_condemn_the_video(tmp_path: Path, monkeypatch)
         assert ledger.get(A).status == STATUS_HAS_TRANSCRIPT
 
 
+def test_a_missing_yt_dlp_is_not_recorded_as_the_videos_failure(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Run from a checkout without its dependencies, ingest said "transient:
+    unclassified provider error (ModuleNotFoundError)" and recorded a failed
+    attempt against a video nobody had asked YouTube about."""
+    from marginalia.cli import EXIT_USAGE, main
+
+    library = _ingest_env(tmp_path, monkeypatch)
+    monkeypatch.setitem(sys.modules, "yt_dlp", None)  # any import of it now fails
+
+    assert main(["ingest", A]) == EXIT_USAGE
+    error = capsys.readouterr().err
+    assert "yt-dlp" in error and sys.executable in error
+    with Ledger(library.ledger_path) as ledger:
+        assert ledger.get(A) is None, "no row: nothing was attempted"
+
+
 def test_ingest_refuses_an_untracked_transcript_without_fetching(tmp_path: Path, monkeypatch) -> None:
     """R3 probe S13: bytes on disk with no row made ingest fetch anyway, die on
     `FileExistsError` and leave `pending` behind."""
@@ -218,6 +237,24 @@ def test_refetch_walks_the_whole_chain(tmp_path: Path, monkeypatch) -> None:
     assert [r.outcome for r in run.results] == [RECOVERED]
     assert ledger.get(A).provider == "second"
     ledger.close()
+
+
+def test_refetch_without_yt_dlp_spends_no_attempts(tmp_path: Path, monkeypatch) -> None:
+    from marginalia.flow.refetch import refetch
+
+    config = make_config(tmp_path)
+    library = Library(config.library_path)
+    library.ensure()
+    monkeypatch.setitem(sys.modules, "yt_dlp", None)
+    with Ledger(library.ledger_path) as ledger:
+        ledger.mark_pending(A)
+        ledger.mark_failed(A, FAIL_TRANSIENT)
+        before = ledger.get(A)
+
+        with pytest.raises(ConfigError, match="yt-dlp"):
+            refetch(config, ledger, library, sleep=lambda _: None)
+
+        assert ledger.get(A) == before
 
 
 def test_refetch_retries_an_interrupted_fetch_but_not_one_in_flight(tmp_path: Path, monkeypatch) -> None:

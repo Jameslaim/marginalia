@@ -173,7 +173,8 @@ marg --help
 
 Alternatively, you can run directly from a source checkout without installing via
 `bin/marg` (POSIX) or `bin/marg.cmd` (Windows), which place `src/` on `PYTHONPATH`
-automatically.
+automatically. The Python they run still needs the
+[runtime dependencies](#prerequisites--dependencies) installed.
 
 ---
 

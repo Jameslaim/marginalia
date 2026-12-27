@@ -447,6 +447,17 @@ def ytdlp_search(monkeypatch: pytest.MonkeyPatch):
     return YtDlpSearchProvider()
 
 
+def test_a_missing_yt_dlp_makes_search_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Same class as an absent API key: the chain falls through and names the
+    reason, where `marg search` used to die on "No module named 'yt_dlp'"."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", None)  # any import of it now fails
+
+    with pytest.raises(ProviderUnavailable, match="yt-dlp"):
+        get_search_provider("ytdlp_search")
+
+
 def test_ytdlp_search_maps_flat_entries(ytdlp_search) -> None:
     results = ytdlp_search.search("prompt caching")
 

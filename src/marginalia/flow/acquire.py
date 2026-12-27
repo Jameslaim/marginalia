@@ -42,7 +42,7 @@ from ..contracts import (
     Acquisition,
 )
 from ..core.ledger import FAIL_PERMANENT, FAIL_TRANSIENT, Ledger
-from ..providers import PermanentError, TransientError, get_provider
+from ..providers import PermanentError, ProviderUnavailable, TransientError, get_provider
 from ..providers.base import TranscriptProvider, TranslatedOnly
 
 log = logging.getLogger(__name__)
@@ -58,9 +58,10 @@ _DETAIL_LIMIT = 200
 def transcript_providers(config: Config) -> list[TranscriptProvider]:
     """The configured chain, resolved before anything is written.
 
-    Raises `ConfigError` for a name no provider answers to: that is a mistake
-    in the configuration file and must be reported as one, not recorded as a
-    fact about whichever video happened to be first.
+    Raises `ConfigError` for a name no provider answers to, or a provider whose
+    library is not installed: either is a mistake in the setup and must be
+    reported as one, not recorded as a fact about whichever video happened to
+    be first.
     """
     providers: list[TranscriptProvider] = []
     for name in config.transcript_order:
@@ -71,6 +72,8 @@ def transcript_providers(config: Config) -> list[TranscriptProvider]:
                 f"unknown transcript provider {name!r} in providers.transcript_order "
                 f"({config.path})"
             ) from None
+        except ProviderUnavailable as exc:
+            raise ConfigError(f"transcript provider {name!r} cannot run: {exc}") from exc
     if not providers:
         raise ConfigError(f"providers.transcript_order is empty ({config.path})")
     return providers
