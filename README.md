@@ -242,11 +242,23 @@ extra = { temperature = 0.2 }
 extra = { reasoning_effort = "high" }
 ```
 
+The shipped `config.example.toml` has an `[llm.tasks.*]` block for most tasks, tuned for the
+provider it names. Another provider may refuse some of those settings (HTTP 400): delete the
+blocks, or change them to values that provider accepts. A provider that wants a baseline
+field under another name, or without `user`, is configured in `[llm.fields]`:
+
+```toml
+[llm.fields]
+max_tokens = "max_completion_tokens"
+user = ""   # leave it out
+```
+
 Token pricing rates for cost estimates and `max_cost_usd` guards live in `[llm.pricing]`.
 Verify your provider setup with:
 
 ```bash
-marg llm-check
+marg llm-check           # one request, without the task settings
+marg llm-check --tasks   # and one for each different [llm.tasks.*] block
 ```
 
 ---
@@ -390,7 +402,7 @@ marg ask "<question>"              Answer from notes (--topic T, --deep <id>, --
 marg run export <run_id>           Export a readable view of a discovery run to exports/<run_id>/
 marg doctor                        Compare disk state against ledger.db (read-only; --json)
 marg reconcile [<id>...]           Record transcripts left on disk by an interrupted store
-marg llm-check                     Send one test request to the configured LLM provider
+marg llm-check                     Send one test request to the configured LLM provider (--tasks)
 marg status <url|id>               Show ledger state for one video
 marg list [--status S]             List videos by asset state (default: has_transcript)
 marg guard-write                   Internal PreToolUse hook (reads stdin)

@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -59,6 +60,10 @@ DEFAULT_JUDGE_BATCH_SIZE = 10
 # four minutes is still cheaper than a failed run.
 DEFAULT_LLM_TIMEOUT_S = 420.0
 DEFAULT_MAX_TOKENS = 4096
+# The two request fields `[llm.fields]` may rename. See `LlmConfig.field_names`.
+RENAMABLE_FIELDS = ("max_tokens", "user")
+# Scheme, user and host, path. Matches any text. See `LlmConfig.address`.
+_ADDRESS_RE = re.compile(r"(\w+://)?([^/?#]*)([^?#]*)")
 
 DEFAULT_MAX_ROUNDS = 3
 DEFAULT_MAX_VIDEOS = 25
@@ -299,7 +304,7 @@ class LlmConfig:
 
     provider: str
     base_url: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
     model: str
     requests_per_minute: int
     judge_batch_size: int
@@ -319,9 +324,28 @@ class LlmConfig:
     # because they change, and because the next provider's will differ.
     input_per_million: float
     output_per_million: float
+    # The name this provider takes a baseline field under, where it is not the
+    # usual one; "" leaves the field out. Some models refuse `max_tokens` and
+    # want the same ceiling under another name, and some endpoints refuse
+    # `user`. `extra` can add a field and cannot do either of these.
+    field_names: dict[str, str] = field(default_factory=dict)
 
     def extra_for(self, task: str | None) -> dict[str, object]:
         return {**self.extra, **self.tasks.get(task or "", {})}
+
+    def origin_of(self, setting: str, task: str | None) -> str:
+        """The config table an `extra` setting came from, to name in an error."""
+        return f"[llm.tasks.{task}]" if setting in self.tasks.get(task or "", {}) else "[llm]"
+
+    @property
+    def address(self) -> str:
+        """`base_url` as it may be printed or logged: without a user name,
+        password or query, any of which can be the key.
+
+        Cut by hand: `urlsplit` refuses some addresses the client library
+        takes, such as a password holding a bracket, and quotes the password."""
+        scheme, host, path = _ADDRESS_RE.match(self.base_url).groups()  # type: ignore[union-attr]
+        return f"{scheme or ''}{host.rpartition('@')[2]}{path}"
 
     def cost_usd(self, input_tokens: int, output_tokens: int) -> float:
         return (
@@ -450,7 +474,7 @@ class Config:
     library_path: Path
     transcript_order: tuple[str, ...]
     search_order: tuple[str, ...]
-    youtube_api_key: str | None
+    youtube_api_key: str | None = field(repr=False)
     youtube_daily_units: int
     llm: LlmConfig
     discover: DiscoverConfig
@@ -632,6 +656,7 @@ def _llm(data: dict, config_path: Path) -> LlmConfig:
         extra=_extra(section, "llm", config_path),
         input_per_million=_rate(pricing, "input_per_million", DEFAULT_INPUT_RATE, config_path),
         output_per_million=_rate(pricing, "output_per_million", DEFAULT_OUTPUT_RATE, config_path),
+        field_names=_field_names(section, config_path),
     )
 
 
@@ -652,6 +677,23 @@ def _tasks(section: dict, config_path: Path) -> dict[str, dict[str, object]]:
             raise ConfigError(f"llm.tasks.{name} must be a table in {config_path}")
         tasks[str(name)] = _extra(body, f"llm.tasks.{name}", config_path)
     return tasks
+
+
+def _field_names(section: dict, config_path: Path) -> dict[str, str]:
+    """Read ``[llm.fields]``: a baseline field's name at this provider."""
+    raw = section.get("fields") or {}
+    if not isinstance(raw, dict) or not all(isinstance(name, str) for name in raw.values()):
+        raise ConfigError(f"llm.fields must be a table of field names in {config_path}")
+    for unknown in raw.keys() - set(RENAMABLE_FIELDS):
+        raise ConfigError(
+            f"llm.fields.{unknown} is not a field that can be renamed in {config_path}; "
+            f"use one of {', '.join(RENAMABLE_FIELDS)}"
+        )
+    names = {key: name.strip() for key, name in raw.items()}
+    if names.get("max_tokens") == "":
+        # It is what bounds the cost of a reply that does not end.
+        raise ConfigError(f"llm.fields.max_tokens cannot be left out in {config_path}")
+    return names
 
 
 def _extra(section: dict, where: str, config_path: Path) -> dict[str, object]:
