@@ -215,6 +215,13 @@ class YtDlpProvider:
             "noprogress": True,
             "no_color": True,
             "logger": _SilentLogger(),
+            # yt-dlp's usual default, plus `mhtml`. It picks a format even with
+            # `skip_download` and raises when none matches, so a video whose
+            # streams it could not use, leaving only storyboard images, lost
+            # captions yt-dlp already had. `mhtml` matches a storyboard. Not
+            # `ignore_no_formats_error`: that also silences "Private video" and
+            # the rate limit, which `_classify` has to see.
+            "format": "bestvideo*+bestaudio/best/mhtml",
             # We read caption tracks ourselves; yt-dlp must not write files.
             "writesubtitles": False,
             "writeautomaticsub": False,
