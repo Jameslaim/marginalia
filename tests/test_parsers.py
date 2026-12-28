@@ -20,6 +20,8 @@ start   end         content
 
 from __future__ import annotations
 
+import html
+import json
 from pathlib import Path
 
 import pytest
@@ -136,3 +138,73 @@ def test_rollup_repeats_are_collapsed() -> None:
     assert [line.text for line in lines] == ["hello there", "and goodbye"]
     # The collapsed repeat extends the surviving line rather than vanishing.
     assert lines[0].end_ms == 2000
+
+
+# -- angle brackets: words, not markup --------------------------------------
+
+
+def _payload(ext: str, *texts: str) -> bytes:
+    """One cue per text, one second each, encoded the way each format encodes it."""
+    if ext == "json3":
+        events = [
+            {"tStartMs": n * 1000, "dDurationMs": 1000, "segs": [{"utf8": text}]}
+            for n, text in enumerate(texts)
+        ]
+        return json.dumps({"wireMagic": "pb3", "events": events}).encode()
+    if ext == "vtt":
+        cues = [
+            f"00:00:{n:02d}.000 --> 00:00:{n + 1:02d}.000\n{html.escape(text, quote=False)}\n"
+            for n, text in enumerate(texts)
+        ]
+        return ("WEBVTT\n\n" + "\n".join(cues)).encode()
+    # XML escapes once for itself; srv1 arrives with the text escaped as well.
+    escaped = [html.escape(text) for text in texts]
+    if ext == "srv1":
+        body = "".join(
+            f'<text start="{n}" dur="1">{html.escape(text)}</text>'
+            for n, text in enumerate(escaped)
+        )
+        return f"<transcript>{body}</transcript>".encode()
+    if ext == "srv3":
+        body = "".join(f'<p t="{n * 1000}" d="1000">{text}</p>' for n, text in enumerate(escaped))
+        return f'<timedtext format="3"><body>{body}</body></timedtext>'.encode()
+    body = "".join(
+        f'<p begin="00:00:{n:02d}.000" end="00:00:{n + 1:02d}.000">{text}</p>'
+        for n, text in enumerate(escaped)
+    )
+    return f'<tt xmlns="http://www.w3.org/ns/ttml"><body><div>{body}</div></body></tt>'.encode()
+
+
+@pytest.mark.parametrize("ext", FORMATS)
+def test_words_in_angle_brackets_are_kept(ext: str) -> None:
+    """A programming video's captions say `#include <stdio.h>`, and mean it.
+
+    The transcript is written once and never rewritten (rule 3), so a word
+    dropped here is gone from every note and answer after it.
+    """
+    spoken = [
+        "Let me go ahead and do #include <stdio.h>,",
+        "or a MyValue<String> like before",
+        "</div>",
+        "if x < 5 and y > 3 then stop",
+        "when a <b and c> d",
+    ]
+    assert [line.text for line in _parse_captions(ext, _payload(ext, *spoken))] == spoken
+
+
+@pytest.mark.parametrize("ext", FORMATS)
+def test_formatting_tags_typed_as_text_are_still_removed(ext: str) -> None:
+    """Uploaded captions carry these as literal text, json3's included."""
+    typed = ["<b>bold</b>", "<I>one</I> two", '<font color="#ffffff">white</font> <u>line</u>']
+    lines = _parse_captions(ext, _payload(ext, *typed))
+    assert [line.text for line in lines] == ["bold", "one two", "white line"]
+
+
+def test_vtt_cue_tags_are_removed_and_escaped_text_is_kept() -> None:
+    """In VTT a bare `<` opens a tag; a spoken one arrives as `&lt;`."""
+    payload = (
+        b"WEBVTT\n\n"
+        b"00:00:01.000 --> 00:00:02.000 align:start\n"
+        b"<v Bob>include<00:00:01.400><c.colorE5E5E5> &lt;stdio.h&gt;</c><00:00:01.800><c> first</c>\n"
+    )
+    assert [line.text for line in _parse_captions("vtt", payload)] == ["include <stdio.h> first"]
