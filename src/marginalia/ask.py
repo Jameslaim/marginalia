@@ -1674,6 +1674,18 @@ def _transcripts_block(opened: Sequence[Opened]) -> str:
 # -- the run -----------------------------------------------------------------
 
 
+def _no_notes(library: Library) -> str:
+    """Why there is no note to answer from: nothing stored, or nothing noted yet."""
+    held = sum(library.has_transcript(video_id) for video_id in library.video_ids_on_disk())
+    if not held:
+        return "The library is empty — there are no notes to answer from."
+    return (
+        f"The library holds {held} transcript(s) and no readable note, so there is nothing "
+        "to answer from yet. `marg note --status` counts what is waiting, and "
+        "`marg note --limit 3` writes the first few."
+    )
+
+
 def answer_question(
     config: Config,
     library: Library,
@@ -1708,7 +1720,7 @@ def answer_question(
             f"No note in the library is on a video this topic's stage 2 kept — nothing to "
             f"answer from for {result.scope_topic!r}."
             if topic and library_notes
-            else "The library is empty — there are no notes to answer from."
+            else _no_notes(library)
         )
         result.elapsed_s = time.monotonic() - started
         return result

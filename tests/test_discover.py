@@ -989,6 +989,44 @@ def test_a_dry_run_still_judges_and_reports(config, ledger, library, client, sea
     assert outcome.judged == 2
 
 
+def test_a_dry_run_counts_the_transcripts_already_held(
+    config, ledger, library, client, searches
+) -> None:
+    """The quickstart ingests a video and then dry-runs a topic. A held
+    transcript skips stage 1 and a dry run stops before stage 2, so the video
+    was in the candidates and in no other number."""
+    _hold(library, ledger, "aaaaaaaaaaa")
+    searches["*"] = [result("aaaaaaaaaaa"), result("bbbbbbbbbbb")]
+    judge = FakeJudge(metadata={"bbbbbbbbbbb": (VERDICT_YES, "clear")})
+    transcript_before = library.transcript_path("aaaaaaaaaaa").read_bytes()
+
+    outcome = run(config, ledger, library, client, judge, max_rounds=1, dry_run=True)
+
+    report = outcome.rounds[0]
+    assert (report.candidates, report.verdict_yes, report.already_held) == (2, 1, 1)
+    assert report.judged_from_disk == 0 and judge.opening_calls == [], "nothing read it"
+    assert library.transcript_path("aaaaaaaaaaa").read_bytes() == transcript_before
+    assert ledger.decisions_for_run(outcome.run_id) == []
+
+
+def test_a_dry_run_counts_the_candidates_no_judge_ruled_on(
+    config, ledger, library, client, searches
+) -> None:
+    """A failed stage-1 call keeps its batch as MAYBE. Counted apart from the
+    MAYBEs the judge gave, which are its opinion."""
+    from marginalia.contracts import OUTCOME_CALL_FAILED
+
+    searches["*"] = [result("aaaaaaaaaaa"), result("bbbbbbbbbbb"), result("ccccccccccc")]
+    failed = (VERDICT_MAYBE, "batch call failed", False, OUTCOME_CALL_FAILED)
+    judge = FakeJudge(metadata={
+        "aaaaaaaaaaa": (VERDICT_MAYBE, "unclear"), "bbbbbbbbbbb": failed, "ccccccccccc": failed,
+    })
+
+    report = run(config, ledger, library, client, judge, max_rounds=1, dry_run=True).rounds[0]
+
+    assert (report.verdict_maybe, report.unscreened) == (3, 2)
+
+
 def test_a_dry_run_never_fetches(config, ledger, library, client, searches) -> None:
     searches["*"] = [result("aaaaaaaaaaa")]
     provider = FakeTranscripts()

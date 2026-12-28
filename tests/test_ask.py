@@ -200,6 +200,22 @@ def test_an_empty_library_says_so_without_calling_the_model(tmp_path):
     assert made.sent == []
 
 
+def test_transcripts_without_notes_are_not_called_an_empty_library(tmp_path):
+    """`marg ingest` then `marg ask`, with `marg note` skipped. The ask skill
+    already says 0 notes means transcripts with no notes; the command said the
+    library was empty."""
+    config, library = build(tmp_path, {}, {A: TRANSCRIPT, B: TRANSCRIPT})
+    library.video_dir(C).mkdir(parents=True)  # a directory holding nothing
+    made = client(["unused"])
+
+    answer = answer_question(config, library, made, "anything?")
+
+    assert "empty" not in answer.text.lower()
+    assert "2 transcript(s)" in answer.text
+    assert "marg note --limit 3" in answer.text
+    assert made.sent == [] and answer.notes_loaded == 0
+
+
 # -- the flow ----------------------------------------------------------------
 
 

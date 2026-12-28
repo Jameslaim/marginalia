@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import replace
+from pathlib import Path
 
 from ..brain.judge import Judge, brief_check, brief_parts, brief_sha256, normalise_brief
 from ..brain.territory import parse_recency
@@ -142,7 +143,9 @@ def approve(ledger: Ledger, library: Library, topic: str) -> BriefApproval:
         return BriefApproval(
             key, str(path), problem="no pending brief for this topic; write one with marg brief"
         )
-    text = path.read_text(encoding="utf-8")
+    text = _read_pending(path)
+    if text is None:
+        return BriefApproval(key, str(path), problem="it is not UTF-8 text; save it as UTF-8")
     problem = brief_check(text)
     if problem:
         log.warning("brief: approval refused for %r: %s", key, problem)
@@ -165,8 +168,10 @@ def brief_status(ledger: Ledger, library: Library, topic: str) -> BriefStatus:
     path = library.pending_brief_path(key)
     versions = ledger.approved_briefs(key)
     pending = path.is_file()
+    text = _read_pending(path) if pending else None
+    # Text that cannot be read is not what was approved.
     differs = pending and (
-        not versions or brief_sha256(path.read_text(encoding="utf-8")) != versions[-1].sha256
+        not versions or text is None or brief_sha256(text) != versions[-1].sha256
     )
     return BriefStatus(
         topic=key,
@@ -175,6 +180,19 @@ def brief_status(ledger: Ledger, library: Library, topic: str) -> BriefStatus:
         pending_differs=differs,
         versions=[(row.version, row.sha256, row.approved_at) for row in versions],
     )
+
+
+def _read_pending(path: Path) -> str | None:
+    """The pending brief as its owner saved it, or ``None`` if it is not UTF-8.
+
+    ``utf-8-sig`` because Windows editors write a BOM, as `config._read` allows
+    for: left in, it hid the INTENT heading, and the file was refused as having
+    no INTENT section.
+    """
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        return None
 
 
 def _prompt_version(library: Library, key: str) -> str | None:
