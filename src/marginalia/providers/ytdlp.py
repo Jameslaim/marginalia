@@ -107,7 +107,14 @@ _ERROR_SHAPES: tuple[_Shape, ...] = (
     _Shape("network", "connection failed", False),
 )
 
-_TAG_RE = re.compile(r"<[^>]+>")
+# In a VTT payload every bare `<` opens a cue tag; text spells it `&lt;`.
+_VTT_TAG_RE = re.compile(r"<[^>]+>")
+# Once decoded, a `<` in any format is text: `#include <stdio.h>` is words.
+# Only these are formatting, typed into the text itself by the uploader. Bare,
+# except `font`, so `a <b and c> d` is not read as a bold tag.
+_FORMATTING_RE = re.compile(
+    r"</?(?:b|i|u|s|em|strong)\s*>|<font(?:\s[^<>]*)?>|</font\s*>", re.IGNORECASE
+)
 _WS_RE = re.compile(r"\s+")
 _VTT_CUE_RE = re.compile(
     r"^(?P<start>(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})\s*-->\s*(?P<end>(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3})"
@@ -547,7 +554,7 @@ def _parse_vtt(text: str) -> list[TranscriptLine]:
     def flush() -> None:
         if current is None:
             return
-        body = _clean(" ".join(buffer))
+        body = _clean(_VTT_TAG_RE.sub("", " ".join(buffer)))
         if body:
             lines.append(TranscriptLine(start_ms=current[0], end_ms=current[1], text=body))
 
@@ -590,7 +597,7 @@ def _parse_clock(value: str) -> int:
 
 def _clean(text: str) -> str:
     text = html.unescape(text)
-    text = _TAG_RE.sub("", text)
+    text = _FORMATTING_RE.sub("", text)
     text = html.unescape(text)  # captions are frequently double-encoded
     return _WS_RE.sub(" ", text).strip()
 
