@@ -275,6 +275,36 @@ class RateLimiter:
 # -- the client -------------------------------------------------------------
 
 
+_THINK_OPEN, _THINK_CLOSE = "<think>", "</think>"
+_THINK_CLOSE_LINE_RE = re.compile(r"^[ \t]*</think>[ \t\r]*$", re.MULTILINE)
+
+
+def _without_thinking(text: str) -> str:
+    """The reply without the thinking some endpoints send in front of it.
+
+    A reasoning model's thinking should arrive in a field of its own. Some
+    endpoints put it in the reply instead, between think tags, and every reader
+    here takes the reply as the answer: lines of thinking ran as searches, a
+    `VERDICT: NO` the model was only weighing beat its real YES, and the
+    thinking was stored in notes and printed by `marg ask`.
+
+    Only thinking that comes first is dropped, so a reply *about* these tags
+    keeps them:
+
+    * The reply opens with the tag. Never closed means the model stopped before
+      it answered, and the answer is empty.
+    * Only the closing tag arrives, on a line of its own, because the model's
+      chat template already wrote the opening one into the prompt.
+    """
+    text = text.strip()
+    if text.startswith(_THINK_OPEN):
+        return text.partition(_THINK_CLOSE)[2].strip()
+    close = _THINK_CLOSE_LINE_RE.search(text)
+    if close is not None and _THINK_OPEN not in text[: close.start()]:
+        return text[close.end() :].strip()
+    return text
+
+
 @dataclass(frozen=True)
 class Reply:
     text: str
@@ -559,13 +589,18 @@ class LlmClient:
         except (AttributeError, IndexError, TypeError) as exc:
             raise LlmError(f"unreadable response from {self.config.model}") from exc
 
+        answer = _without_thinking(text)
+        dropped = len(text.strip()) - len(answer)
+        if dropped:
+            log.info("llm: dropped %d characters of thinking sent inside the reply", dropped)
+
         finish_reason = getattr(choice, "finish_reason", None)
 
         usage = getattr(response, "usage", None)
         served = getattr(response, "model", None)
         fingerprint = getattr(response, "system_fingerprint", None)
         return Reply(
-            text=text.strip(),
+            text=answer,
             model=str(served or self.config.model),
             served_model=str(served) if isinstance(served, str) and served else None,
             fingerprint=str(fingerprint) if isinstance(fingerprint, str) and fingerprint else None,

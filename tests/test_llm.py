@@ -19,7 +19,8 @@ from pathlib import Path
 import pytest
 from conftest import make_llm_config
 
-from marginalia.contracts import Usage
+from marginalia.brain.judge import parse_full, parse_queries
+from marginalia.contracts import VERDICT_YES, Usage
 from marginalia.llm import (
     LlmBillingError,
     LlmClient,
@@ -409,6 +410,77 @@ def test_an_unreadable_response_is_an_error_not_a_silent_empty_string() -> None:
     instance, _ = client(object())
     with pytest.raises(LlmError):
         instance.complete("s", "u")
+
+
+# -- thinking sent inside the reply ----------------------------------------
+
+THINKING = "Okay, they ask about caching.\nVERDICT: NO would be harsh here."
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        f"<think>\n{THINKING}\n</think>\n\nthe answer",
+        f"\n<think>{THINKING}</think>the answer",
+        # Thinking switched off: the model still sends the empty block.
+        "<think>\n\n</think>\n\nthe answer",
+        # The chat template wrote the opening tag, so only the closing one comes.
+        f"{THINKING}\n</think>\n\nthe answer",
+        f"{THINKING}\r\n</think>\r\n\r\nthe answer",
+    ],
+)
+def test_thinking_before_the_answer_is_not_part_of_the_reply(sent: str) -> None:
+    instance, _ = client(FakeResponse(sent))
+    assert instance.complete("s", "u").text == "the answer"
+
+
+def test_a_reply_that_never_left_its_thinking_is_empty() -> None:
+    """Cut off, or stopped, before the answer. Every caller already handles an
+    empty reply; none can tell thinking from an answer."""
+    instance, _ = client(FakeResponse(f"<think>\n{THINKING}"))
+    assert instance.complete("s", "u").text == ""
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The model writes <think> first, then </think>, then its answer.",
+        "It closes with `</think>` before answering.",
+        "An example reply:\n```\n<think>\nsteps\n</think>\nanswer\n```",
+    ],
+)
+def test_a_reply_about_the_tags_keeps_them(answer: str) -> None:
+    instance, _ = client(FakeResponse(answer))
+    assert instance.complete("s", "u").text == answer
+
+
+def test_thinking_is_neither_searched_nor_read_as_a_verdict() -> None:
+    """What it did before: the lines of thinking took every query's place, and
+    the verdict being weighed came first, so it beat the verdict given."""
+    instance, _ = client(
+        FakeResponse(f"<think>\n{THINKING}\n</think>\n\nprompt caching cost\ncache hit rate"),
+        FakeResponse(
+            f"<think>\n{THINKING}\n</think>\n\nVERDICT: YES\nEVIDENCE: CLEAR\n"
+            "REASON: Measures the cost of a cache hit.\nRELEVANT: 02:10-04:00\n"
+            "UNEXPLAINED: NONE"
+        ),
+    )
+
+    assert parse_queries(instance.complete("s", "u").text, 2) == [
+        "prompt caching cost",
+        "cache hit rate",
+    ]
+    verdict = parse_full(instance.complete("s", "u").text, "dQw4w9WgXcQ")
+    assert (verdict.verdict, verdict.parsed) == (VERDICT_YES, True)
+
+
+def test_the_log_says_how_much_thinking_was_dropped_and_never_what(caplog) -> None:
+    """Thinking quotes the transcript it was shown, so rule 1 covers it."""
+    instance, _ = client(FakeResponse(f"<think>{THINKING}</think>the answer"))
+    with caplog.at_level("DEBUG", logger="marginalia"):
+        instance.complete("s", "u")
+    assert "dropped" in caplog.text
+    assert "caching" not in caplog.text
 
 
 # -- the request itself is the portable baseline ---------------------------
