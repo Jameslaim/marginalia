@@ -30,6 +30,7 @@ __all__ = [
     "find_quotes",
     "flatten",
     "normalise_heading",
+    "quote_pairs",
     "note_lines",
     "note_sections",
     "quoted_spans",
@@ -70,9 +71,10 @@ _QUOTE_MARKS = str.maketrans({"«": "“", "»": "”", "「": "“", "」": "�
 _LOW_HIGH_RE = re.compile(r"„([^„“”\"\n]*)[“”]")
 
 
-def find_quotes(text: str) -> list[re.Match[str]]:
-    """Every quoted span in ``text``, in any of the quotation styles above,
-    in order. Offsets refer to ``text`` itself; ``group(1)`` is the quoted span.
+def quote_pairs(text: str) -> list[re.Match[str]]:
+    """Every pair of quotation marks in ``text``, whatever its length, in any of
+    the styles above, in order. Offsets refer to ``text`` itself; ``group(1)``
+    is the quoted span.
 
     Low-high pairs are blanked out before the other styles are paired, because
     their closing `“` is the mark English opens with: left in place, it opened
@@ -83,10 +85,15 @@ def find_quotes(text: str) -> list[re.Match[str]]:
     for match in low_high:
         masked[match.start() : match.end()] = " " * (match.end() - match.start())
     pairs = low_high + list(QUOTE_RE.finditer("".join(masked)))
-    return sorted(
-        (match for match in pairs if _QUOTE_MIN <= len(match.group(1)) <= _QUOTE_MAX),
-        key=lambda match: match.start(),
-    )
+    return sorted(pairs, key=lambda match: match.start())
+
+
+def find_quotes(text: str) -> list[re.Match[str]]:
+    """The pairs in ``text`` that are long enough to check, and short enough to
+    be one quotation."""
+    return [
+        match for match in quote_pairs(text) if _QUOTE_MIN <= len(match.group(1)) <= _QUOTE_MAX
+    ]
 
 # Below this many characters once flattened, a quoted span is a term rather than
 # a quotation, and matching it says nothing.

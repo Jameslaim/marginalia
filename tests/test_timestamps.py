@@ -380,3 +380,34 @@ def test_anchor_text_pairs_marks_before_judging_length():
     text, quoted = anchor_text(line)
     assert quoted
     assert text == "the prefix is reused every turn"
+
+
+# -- the other quotation styles ------------------------------------------------
+#
+# The answer and Verbatim checks read «», „“ and 「」 as quotation marks. The
+# snapper read only "" and “”, so the same quote in the other marks was held to
+# the rules for the note-writer's own words.
+
+STYLES = ['"{}"', "“{}”", "«{}»", "« {} »", "„{}“", "「{}」", "『{}』"]
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_a_late_quote_is_found_in_any_quotation_marks(style):
+    """35 seconds late: past the bound for a description, inside a quote's."""
+    note = note_with("Verbatim", f"- {style.format(COMMON_QUOTE)} (00:00:55)")
+
+    _updated, changes, _left = snap_text(note, build_index(COMMON))
+
+    assert [change.after for change in changes] == ["00:00:20"]
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_a_correct_citation_stays_in_any_quotation_marks(style):
+    """One word the captions dropped, just before the first rare word. Read as
+    a description, the citation moved to the middle of its own quote."""
+    quote = "so here we go then quorum fencing tokens expire"
+    note = note_with("Verbatim", f"- {style.format(quote)} (00:00:20)")
+
+    updated, changes, _left = snap_text(note, build_index(COMMON))
+
+    assert changes == [] and updated == note
