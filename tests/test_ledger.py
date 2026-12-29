@@ -1415,6 +1415,25 @@ def test_first_noted_at_survives_regeneration(tmp_path: Path) -> None:
     assert again.first_noted_at == first.first_noted_at, "regeneration must not move it"
 
 
+def test_a_first_note_has_one_time_even_as_the_second_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two columns are compared to tell a first note from a regenerated one,
+    so they must come from one reading of the clock. The clock here moves on a
+    second every time it is read."""
+    ticks = (f"2026-01-01T00:00:{second:02d}+00:00" for second in range(60))
+    ledger = Ledger(tmp_path / "ledger.db")
+    ledger.mark_pending("aaaaaaaaaaa")
+    monkeypatch.setattr("marginalia.core.ledger._utcnow", lambda: next(ticks))
+
+    first = ledger.mark_noted("aaaaaaaaaaa", version="4", model="m")
+    assert first.first_noted_at == first.noted_at == first.last_updated
+
+    again = ledger.mark_noted("aaaaaaaaaaa", version="5", model="m")
+    assert again.first_noted_at == first.first_noted_at
+    assert again.noted_at > first.noted_at
+
+
 def test_first_noted_at_is_null_before_any_note(tmp_path: Path) -> None:
     """NULL is the honest answer for a video nothing has read yet, and for every
     row written before the column existed. It is never backfilled from
