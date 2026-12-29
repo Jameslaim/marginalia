@@ -107,6 +107,11 @@ _ERROR_SHAPES: tuple[_Shape, ...] = (
     _Shape("network", "connection failed", False),
 )
 
+# YouTube has captions for this video and did not hand them over. Transient:
+# recorded as "no captions", the video goes to `needs_asr`, which `marg refetch`
+# never retries, over a refusal that says nothing about the video.
+_WITHHELD = "captions withheld"
+
 # In a VTT payload every bare `<` opens a cue tag; text spells it `&lt;`.
 _VTT_TAG_RE = re.compile(r"<[^>]+>")
 # Once decoded, a `<` in any format is text: `#include <stdio.h>` is words.
@@ -124,6 +129,10 @@ _VTT_CUE_RE = re.compile(
 class _SilentLogger:
     """yt-dlp writes to a logger; send everything to ours, never to stdout."""
 
+    # Whether yt-dlp said it dropped caption tracks it could not download. It
+    # says so nowhere else: the info dict then looks like a video without them.
+    captions_withheld = False
+
     def debug(self, msg: str) -> None:
         log.debug("yt-dlp: %s", msg)
 
@@ -131,6 +140,9 @@ class _SilentLogger:
         log.debug("yt-dlp: %s", msg)
 
     def warning(self, msg: str) -> None:
+        lowered = msg.lower()
+        if "subtitles" in lowered and "po token" in lowered:
+            self.captions_withheld = True
         log.debug("yt-dlp: %s", msg)
 
     def error(self, msg: str) -> None:
@@ -155,11 +167,20 @@ class YtDlpProvider:
     def fetch(self, video_id: str) -> TranscriptResult | None:
         import yt_dlp  # local import: nothing outside providers/ may import this
 
-        with yt_dlp.YoutubeDL(self._options()) as ydl:
+        options = self._options()
+        with yt_dlp.YoutubeDL(options) as ydl:
             info = self._extract(ydl, video_id)
 
-            candidates = self._candidate_tracks(info)
+            withheld = options["logger"].captions_withheld
+            try:
+                candidates = self._candidate_tracks(info)
+            except TranslatedOnly:
+                if withheld:
+                    raise TransientError(_WITHHELD) from None
+                raise
             if not candidates:
+                if withheld:
+                    raise TransientError(_WITHHELD)
                 log.info("%s: no caption tracks available", video_id)
                 return None
 
@@ -176,11 +197,16 @@ class YtDlpProvider:
                 lines = _parse_captions(entry.get("ext", ""), raw)
                 if lines:
                     break
+                # A caption file with no captions still has a header or an
+                # empty list in it. No bytes at all is YouTube not answering.
+                withheld = withheld or not raw.strip()
                 log.info(
                     "%s: caption track %s/%s parsed to zero lines", video_id, kind, language
                 )
 
         if not lines:
+            if withheld:
+                raise TransientError(_WITHHELD)
             return None
 
         return TranscriptResult(
@@ -229,8 +255,12 @@ class YtDlpProvider:
             # `ignore_no_formats_error`: that also silences "Private video" and
             # the rate limit, which `_classify` has to see.
             "format": "bestvideo*+bestaudio/best/mhtml",
-            # We read caption tracks ourselves; yt-dlp must not write files.
-            "writesubtitles": False,
+            # We read caption tracks ourselves, and yt-dlp writes no file here:
+            # it does that only when it downloads, and `extract_info` is called
+            # with `download=False`. Asked for all the same, because yt-dlp
+            # reports the tracks it dropped only to someone who wants subtitles
+            # (`_SilentLogger.captions_withheld`).
+            "writesubtitles": True,
             "writeautomaticsub": False,
         }
 
