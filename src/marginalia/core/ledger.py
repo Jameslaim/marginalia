@@ -1411,7 +1411,10 @@ class Ledger:
         """
         # `first_noted_at` uses COALESCE rather than a read-then-write: the
         # existing value wins whenever there is one, so regeneration cannot
-        # move it and no caller has to remember not to.
+        # move it and no caller has to remember not to. One clock reading for
+        # both: read twice, a first note written as the second changes gets two
+        # different times, which is what a regenerated note looks like.
+        now = _utcnow()
         self._update(
             video_id,
             """
@@ -1425,7 +1428,7 @@ class Ledger:
                 last_updated   = ?
             WHERE video_id = ?
             """,
-            (version, model, _utcnow(), _utcnow(), _utcnow(), video_id),
+            (version, model, now, now, now, video_id),
         )
         log.info("ledger: %s noted (%s, %s)", video_id, version, model)
         return self._require(video_id)
