@@ -176,6 +176,23 @@ Alternatively, you can run directly from a source checkout without installing vi
 automatically. The Python they run still needs the
 [runtime dependencies](#prerequisites--dependencies) installed.
 
+### Updating
+
+**From a clone:** run `git pull`, then the same `pip install` line as above. The pull
+alone updates the code. The second step adds any package a newer version needs.
+
+**From a repository address or a wheel file:** remove the old copy, then install again from
+the address or the new file:
+
+```bash
+pip uninstall -y marginalia
+```
+
+Don't count on `pip install --upgrade` there. It compares version numbers, not code, so
+when both copies carry the same number it can keep the old code and report no problem.
+
+Updating leaves your config and your library as they are.
+
 ---
 
 ## Configuration
@@ -255,6 +272,9 @@ marg llm-check
 
 ### Quickstart workflow
 
+No model or API key yet? Run the
+[offline demo](#example-cited-answer--post-hoc-quote-verification-runnable-offline) first.
+
 ```bash
 # 1. Verify LLM connectivity
 marg llm-check
@@ -280,30 +300,63 @@ available.)*
 
 ### Example: cited answer & post-hoc quote verification (runnable offline)
 
+This demo runs `marg list`, `marg note`, `marg ask` and `marg doctor` on one invented
+video, so you can see a note and a checked answer before you choose a model. Once
+marginalia is installed, from source or from a wheel, it needs no network and no config
+file. `marg ingest` and `marg discover` are not in it: they need YouTube.
+
 You can reproduce the quote verifier offline with zero API keys using a **synthetic**
 transcript/note (`demoVideo01`) and a **local mock OpenAI-compatible HTTP provider**
 (`http.server` on `127.0.0.1`). Save the snippet below as `demo_quote_check.py` (or run
 it via `python -c` after `pip install -e ".[dev]"`):
 
 ```python
-import json, os, subprocess, sys, tempfile, threading
+import json, os, subprocess, sys, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from marginalia.contracts import TranscriptLine
+from marginalia.contracts import TranscriptLine, TranscriptResult
+from marginalia.core.ledger import Ledger
 from marginalia.core.library import Library
+from marginalia.flow.store import store_transcript
 
-MOCK_REPLY = (
+LINES = [
+    TranscriptLine(5_000, 11_000, "Welcome to our short engineering note on local caching."),
+    TranscriptLine(12_000, 23_000, "Storing transcripts on disk keeps context cost flat as the library grows."),
+    TranscriptLine(24_000, 34_000, "Always verify quoted claims against the original transcript, not the summary."),
+]
+NOTE = """## Claims
+- Storing transcripts on disk keeps context cost flat as the library grows [00:12].
+- The speaker says verification eliminates all hallucinations completely [00:24].
+## Wrong or shaky
+- Gives no figures for the flat cost [00:12]. One measured run would settle it.
+## Assumes you know
+- What a context window is.
+## How current is it
+- Names no version or date.
+## Leaves out
+- Never says what to do with a video that has no captions.
+## Key moments
+- [00:12] why transcripts stay on disk
+- [00:24] what to check a quote against
+## Who's talking, what they want
+- A speaker for Example Engineering, recommending a working habit.
+## Verbatim
+- "Storing transcripts on disk keeps context cost flat as the library grows" [00:12]
+"""
+MARKS = "MARK: One measured run would settle it."
+ANSWER = (
     'The speaker explains that "Storing transcripts on disk keeps context cost flat as the library grows" '
     '[demoVideo01 00:12]. The note also claims "verification eliminates all hallucinations completely" '
     '[demoVideo01 00:24].'
 )
+replies = iter([NOTE, MARKS, ANSWER])  # what `marg note` (two requests) and `marg ask` (one) get back
 
 class MockProvider(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
         body = json.dumps({
             "id": "chatcmpl-mock", "object": "chat.completion", "model": "mock-model",
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": MOCK_REPLY}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": next(replies)}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 120, "completion_tokens": 45, "total_tokens": 165},
         }).encode("utf-8")
         self.send_response(200)
@@ -313,48 +366,56 @@ class MockProvider(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def log_message(self, *args): pass
 
+root = Path("marginalia-demo").resolve()
+if root.exists():
+    sys.exit(f"delete {root} first, then run this again")
 server = HTTPServer(("127.0.0.1", 0), MockProvider)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-try:
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        lib = Library(root / "lib")
-        lib.ensure()
-        lib.write_transcript("demoVideo01", [
-            TranscriptLine(start_ms=5_000, end_ms=11_000, text="Welcome to our short engineering note on local caching."),
-            TranscriptLine(start_ms=12_000, end_ms=23_000, text="Storing transcripts on disk keeps context cost flat as the library grows."),
-            TranscriptLine(start_ms=24_000, end_ms=34_000, text="Always verify quoted claims against the original transcript, not the summary."),
-        ])
-        lib.write_meta("demoVideo01", {"video_id": "demoVideo01", "title": "Local Caching for Research Agents", "channel": "Example Engineering", "duration_s": 34})
-        lib.write_note("demoVideo01", (
-            "---\nvideo_id: demoVideo01\ntitle: Local Caching for Research Agents\n"
-            "channel: Example Engineering\nduration_s: 34\nprompt_version: v1\n---\n\n"
-            "## Core thesis\n"
-            "- Storing transcripts on disk keeps context cost flat as the library grows [demoVideo01 00:12].\n"
-            "- The note paraphrases that verification eliminates all hallucinations completely.\n"
-        ))
-        cfg = root / "config.toml"
-        cfg.write_text(
-            f'[library]\npath = "{(root / "lib").as_posix()}"\n\n'
-            f'[llm]\nbase_url = "http://127.0.0.1:{server.server_address[1]}/v1"\nmodel = "mock-model"\n',
-            encoding="utf-8",
-        )
-        env = {**os.environ, "MARGINALIA_CONFIG": str(cfg), "MARGINALIA_LLM_API_KEY": "mock-key"}
-        subprocess.run([sys.executable, "-m", "marginalia.cli", "ask", "Why store transcripts on disk?", "--no-save"], env=env, check=True)
-finally:
-    server.shutdown()
+lib = Library(root / "library")
+lib.ensure()
+with Ledger(lib.ledger_path) as ledger:  # what `marg ingest` does once it has fetched the captions
+    ledger.mark_pending("demoVideo01")
+    store_transcript(lib, ledger, "demoVideo01", TranscriptResult(
+        lines=LINES, language="en", source="captions", title="Local Caching for Research Agents",
+        channel="Example Engineering", duration_s=34, upload_date=None), provider="demo")
+cfg = root / "config.toml"
+cfg.write_text(
+    f'[library]\npath = "{lib.root.as_posix()}"\n\n'
+    f'[llm]\nbase_url = "http://127.0.0.1:{server.server_address[1]}/v1"\nmodel = "mock-model"\n\n'
+    '[note]\nmin_transcript_chars = 1\n',  # this transcript is shorter than any worth a paid note
+    encoding="utf-8",
+)
+os.environ.update(MARGINALIA_CONFIG=str(cfg), MARGINALIA_LLM_API_KEY="mock-key", no_proxy="127.0.0.1")
+for args in (["list"], ["note"], ["ask", "Why store transcripts on disk?"], ["doctor"]):
+    print("\n$ marg", subprocess.list2cmdline(args), flush=True)
+    subprocess.run([sys.executable, "-m", "marginalia.cli", *args], check=True)
 ```
 
-Run it with:
+Run it with the Python that marginalia is installed in:
 
 ```bash
 python demo_quote_check.py
 ```
 
-**Observed output** (the `demoVideo01` URLs below are **synthetic** placeholder links
-generated from the synthetic video ID, not real YouTube videos):
+It leaves your own config and library alone, and writes everything to a new
+`marginalia-demo/` folder that you can delete afterwards. No model is called: the note and
+the answer are the text in the script, and the costs shown are estimates, not charges.
+
+**Observed output** (elapsed times vary; the `demoVideo01` URLs below are **synthetic**
+placeholder links generated from the synthetic video ID, not real YouTube videos):
 
 ```text
+$ marg list
+has-transcript demoVideo01  "Local Caching for Research Agents"
+
+$ marg note
+noted     demoVideo01  45 tokens, 1 statement(s) marked by the second pass  v11
+run:      1 noted, 0 skipped, 0 failed, 2 requests, $0.00, 0s
+          0 timestamp(s) snapped; 0 of 1 verbatim quote(s) not found in the transcript, marked in the note; 0 Verbatim line(s) in another script than the transcript with no translation marker
+          timestamps: 0 of 6 name no moment in the video, in 0 note(s); 0 within the caption tolerance past the listed end; 0 note(s) drawn twice, 0 of them not written
+          marking pass: 1 statement(s) marked in 1 note(s); 0 listed span(s) not applied; 0 pass(es) failed, those notes kept as written; 0 pass(es) hit the span cap, 0 span(s) past it left unmarked
+
+$ marg ask "Why store transcripts on disk?"
 The speaker explains that "Storing transcripts on disk keeps context cost flat as the library grows" [demoVideo01 00:12]. The note also claims "verification eliminates all hallucinations completely" [not spoken] [demoVideo01 00:24].
 
 links:
@@ -363,9 +424,13 @@ links:
   [demoVideo01 00:24]  00:24  Local Caching for Research Agents
     https://www.youtube.com/watch?v=demoVideo01&t=24s
 
-ask:      1 notes, 2 citation-shaped, 2 parsed, 0 unparsed, 0 past the end of their video, 1 requests, $0.0010, 2s, v9; scope: the whole library (no --topic)
+ask:      1 notes, 2 citation-shaped, 2 parsed, 0 unparsed, 0 past the end of their video, 1 requests, $0.0010, 0s, v9; scope: the whole library (no --topic)
           grounding: 1 of 2 quote(s) found in the cited transcript; 0 sentence(s) and 0 phrase(s) not found, 1 the note's words not the speaker's, 0 a note's translation, 0 id(s) name no loaded video
-          ~1,790 input tokens
+          ~1,921 input tokens
+saved:    <current folder>/marginalia-demo/library/answers/2026-12-28-why-store-transcripts-on-disk.md
+
+$ marg doctor
+doctor:   clean — 1 video(s), 1 dir(s), 0 run(s)
 ```
 
 *(Stderr also logs: `WARNING marginalia.ask: ask: 1 quoted string(s) are in the cited note and not in the transcript — the note's words, not a speaker's`.)*
@@ -375,6 +440,22 @@ while the second quote — present only in the note's prose — is flagged `[not
 and counted in the grounding summary. The check verifies **quoted wording** against the
 stored transcript; unquoted prose is not checked, and the timestamped link lets you
 verify any claim directly.
+
+`marg note` prints a report, never the note. The note is in
+`marginalia-demo/library/videos/demoVideo01/note.md`. To the model's text, `marg` added the
+two lines at the top and the `[note: ...]` marker around the writer's own remark:
+
+```text
+# demoVideo01 — Local Caching for Research Agents
+Example Engineering · 34s · date unknown · captions/manual
+
+## Claims
+- Storing transcripts on disk keeps context cost flat as the library grows [00:12].
+- The speaker says verification eliminates all hallucinations completely [00:24].
+## Wrong or shaky
+- Gives no figures for the flat cost [00:12]. [note: One measured run would settle it.]
+...
+```
 
 ### Command reference
 

@@ -2060,8 +2060,14 @@ def _judge_round(
             report.verdict_no += 1
         else:
             report.verdict_maybe += 1
+            if verdict.outcome != OUTCOME_JUDGED:
+                report.unscreened += 1
 
     if run.dry_run:
+        # Held transcripts skip stage 1, and a dry run stops before stage 2, so
+        # no other counter ever sees them. `judged_from_disk` stays 0: nothing
+        # read them.
+        report.already_held += len(held)
         run.stopped_because = STOP_DRY_RUN
         return []
 

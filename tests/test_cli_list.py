@@ -109,6 +109,16 @@ def test_each_state_is_listable(populated: Path, capsys, status: str, video: str
     assert capsys.readouterr().out.split()[1] == video
 
 
+def test_the_state_a_report_prints_is_accepted_back(populated: Path, capsys) -> None:
+    """`marg status` prints `needs-asr`, and `--status needs-asr` found nothing."""
+    main(["status", C])
+    printed = capsys.readouterr().out.split()[0]
+    assert printed == "needs-asr"
+
+    assert main(["list", "--status", printed]) == EXIT_OK
+    assert capsys.readouterr().out.split()[:2] == ["needs-asr", C]
+
+
 def test_the_first_token_is_always_the_state(populated: Path, capsys) -> None:
     """The one property a parser is allowed to depend on — the same contract
     `marg search` keeps. `has-transcript` overflows the padding column and that

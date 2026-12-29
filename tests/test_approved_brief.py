@@ -139,6 +139,43 @@ def test_an_invalid_edit_is_refused_and_the_pending_file_kept(configured, writer
     assert _approved(configured) == []
 
 
+def test_a_brief_saved_with_a_byte_order_mark_is_the_same_brief(configured, writer, capsys) -> None:
+    """Windows editors write one. It hid the first heading, so a file that
+    began with INTENT was refused as having no INTENT section."""
+    main(["brief", TOPIC])
+    _pending(configured).write_text(BRIEF, encoding="utf-8-sig", newline="\r\n")
+
+    assert main(["brief", TOPIC, "--approve"]) == EXIT_OK, capsys.readouterr().err
+    row = _approved(configured)[-1]
+    assert row.brief == BRIEF.strip() and row.sha256 == brief_sha256(BRIEF)
+
+    capsys.readouterr()
+    main(["brief", TOPIC, "--status"])
+    assert "same as the latest approval" in capsys.readouterr().out
+    _pending(configured).write_text(BRIEF, encoding="utf-8")
+    main(["brief", TOPIC, "--approve"])
+    assert "unchanged" in capsys.readouterr().out
+    assert len(_approved(configured)) == 1
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "cp1252"])
+def test_a_brief_that_is_not_utf_8_is_refused_by_name(configured, writer, capsys, encoding) -> None:
+    main(["brief", TOPIC])
+    main(["brief", TOPIC, "--approve"])
+    path = _pending(configured)
+    path.write_text(BRIEF.replace("faults.", "faults \u2013 quickly."), encoding=encoding)
+    saved = path.read_bytes()
+    capsys.readouterr()
+
+    assert main(["brief", TOPIC, "--approve"]) == EXIT_FAILED
+    error = capsys.readouterr().err
+    assert "not UTF-8 text; save it as UTF-8" in error and str(path) in error
+    assert len(_approved(configured)) == 1 and path.read_bytes() == saved
+
+    assert main(["brief", TOPIC, "--status"]) == EXIT_OK
+    assert "differs from the latest approval" in capsys.readouterr().out
+
+
 def test_re_approval_makes_a_new_version_only_when_the_text_changed(configured, writer, capsys) -> None:
     main(["brief", TOPIC])
     main(["brief", TOPIC, "--approve"])

@@ -48,3 +48,12 @@ pytest -q tests/test_boundaries.py
 - Ensure `pytest -q` passes locally (including `tests/test_boundaries.py`).
 - Never commit `config.toml`, `.env`, API keys, or local library data (`ledger.db`, transcripts, notes).
 - If you add or edit a prompt under `src/marginalia/prompts/`, bump its `version:` frontmatter field.
+
+## Version numbers
+
+pip decides whether to upgrade by the version number alone, so code published under a
+reused number does not reach people who already have it.
+
+- Give each release, and each wheel you hand to anyone, a number never used before.
+- Change it in `pyproject.toml`, `src/marginalia/__init__.py` and
+  `.claude-plugin/plugin.json` together. `tests/test_version.py` fails if they differ.

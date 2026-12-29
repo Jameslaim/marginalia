@@ -760,9 +760,23 @@ def _discover_report(run: DiscoverRun) -> list[str]:
             lines.append(gap_first)
         lines.extend(_gap_follow_lines(report))
         lines.extend(_plan_lines(report))
-    verb = "would store" if run.dry_run else "stored"
+    if run.dry_run:
+        # `stored_ids` is empty on every dry run, so printing its length said
+        # "0 would store" whatever stage 1 kept. What a dry run does know is
+        # what stage 1 let through; storing waits on stage 2 (rule 13).
+        yes = sum(report.verdict_yes for report in run.rounds)
+        maybe = sum(report.verdict_maybe for report in run.rounds)
+        unscreened = sum(report.unscreened for report in run.rounds)
+        kept = (
+            f"{yes + maybe} passed stage 1 ({yes} YES, {maybe} MAYBE"
+            # A failed call keeps its batch (rule 8). Nobody judged those.
+            + (f", {unscreened} of them with no verdict" if unscreened else "")
+            + "); a real run would store those stage 2 keeps, up to its budget"
+        ) if run.rounds else "stopped before stage 1"
+    else:
+        kept = f"{len(run.stored_ids)} stored"
     lines.append(
-        f"run:      {len(run.stored_ids)} {verb}"
+        f"run:      {kept}"
         # Kept, stored, never noteable, and off the video budget: said beside
         # the stored count, never folded into it (rule 14).
         + (f" (+{len(run.kept_unreadable)} never noteable, off the budget)"
@@ -1639,8 +1653,10 @@ def _cmd_list(args: argparse.Namespace) -> int:
     library = Library(config.library_path)
     library.ensure()
 
+    # Printed as `needs-asr` and stored as `needs_asr`: the word this command
+    # and `marg status` print is accepted back.
     with Ledger(library.ledger_path) as ledger:
-        rows = ledger.list_by_status(args.status)
+        rows = ledger.list_by_status(args.status.replace("-", "_"))
 
     # One line per video and nothing else: a skill parses this, so an empty
     # library must produce zero lines rather than a sentence it has to
@@ -2451,7 +2467,8 @@ def _build_parser() -> argparse.ArgumentParser:
     disco.add_argument(
         "--dry-run",
         action="store_true",
-        help="brief, queries, search and stage-1 judging only; writes nothing",
+        help="brief, queries, search and stage-1 judging only; fetches and stores no video, "
+        "and still records the run and its searches",
     )
     disco.add_argument(
         "--search-source",

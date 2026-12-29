@@ -1912,6 +1912,9 @@ class RoundReport:
     verdict_no: int = 0
     verdict_maybe: int = 0
     verdict_yes: int = 0
+    # Of `verdict_maybe`, the candidates stage 1 reached no verdict on: the
+    # call failed, or its reply gave none. Kept by rule 8, judged by nobody.
+    unscreened: int = 0
     # Stage 2 rejected a candidate stage 1 had called MAYBE — the routine flip,
     # and what stage 2 was built to do.
     flipped_to_no: int = 0

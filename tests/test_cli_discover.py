@@ -161,6 +161,76 @@ def test_a_dry_run_says_would_store(configured, monkeypatch, capsys) -> None:
     assert "stopped: dry_run" in summary
 
 
+def _run_line(out: str) -> str:
+    return next(line for line in out.splitlines() if line.startswith("run:"))
+
+
+def test_a_dry_run_counts_what_stage_1_let_through(configured, monkeypatch, capsys) -> None:
+    """It printed the length of `stored_ids`, which a dry run never fills, so
+    every dry run said "0 would store" however many videos stage 1 kept."""
+    monkeypatch.setattr(
+        "marginalia.cli.discover",
+        lambda *a, **k: fake_run(dry_run=True, stopped_because="dry_run", stored_ids=[]),
+    )
+    main(["discover", "prompt caching", "--dry-run"])
+
+    assert _run_line(capsys.readouterr().out) == (
+        "run:      23 passed stage 1 (8 YES, 15 MAYBE); a real run would store those "
+        "stage 2 keeps, up to its budget, 66 judged, 2 rounds, 24 requests, stopped: dry_run"
+    )
+
+
+def test_a_dry_run_that_kept_nothing_says_zero(configured, monkeypatch, capsys) -> None:
+    empty = [RoundReport(number=1, queries=["a"], candidates=3, verdict_no=3)]
+    monkeypatch.setattr(
+        "marginalia.cli.discover",
+        lambda *a, **k: fake_run(dry_run=True, stopped_because="dry_run", stored_ids=[],
+                                 rounds=empty),
+    )
+    main(["discover", "prompt caching", "--dry-run"])
+
+    assert "0 passed stage 1 (0 YES, 0 MAYBE)" in _run_line(capsys.readouterr().out)
+
+
+def test_a_dry_run_says_when_a_maybe_is_a_call_that_failed(configured, monkeypatch, capsys) -> None:
+    """Rule 8 keeps a batch whose call failed. "7 passed stage 1" alone reads
+    as seven the judge let through."""
+    failed = [RoundReport(number=1, queries=["a"], candidates=9, verdict_yes=2, verdict_maybe=7,
+                          unscreened=7)]
+    monkeypatch.setattr(
+        "marginalia.cli.discover",
+        lambda *a, **k: fake_run(dry_run=True, stopped_because="dry_run", stored_ids=[],
+                                 rounds=failed),
+    )
+    main(["discover", "prompt caching", "--dry-run"])
+
+    assert "9 passed stage 1 (2 YES, 7 MAYBE, 7 of them with no verdict);" in _run_line(
+        capsys.readouterr().out
+    )
+
+
+def test_a_dry_run_stopped_before_stage_1_counts_nothing(configured, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        "marginalia.cli.discover",
+        lambda *a, **k: fake_run(dry_run=True, stopped_because="model_unavailable", stored_ids=[],
+                                 rounds=[]),
+    )
+    main(["discover", "prompt caching", "--dry-run"])
+
+    line = _run_line(capsys.readouterr().out)
+    assert line.startswith("run:      stopped before stage 1, 0 judged, 0 rounds")
+    assert "passed" not in line
+
+
+def test_the_dry_run_help_does_not_claim_it_writes_nothing(capsys) -> None:
+    """`discover()`'s docstring stopped saying so; the flag's help still did."""
+    with pytest.raises(SystemExit):
+        main(["discover", "--help"])
+    text = " ".join(capsys.readouterr().out.split())
+    assert "writes nothing" not in text
+    assert "fetches and stores no video" in text
+
+
 def test_flags_reach_the_loop(stubbed, capsys) -> None:
     main([
         "discover", "prompt caching",
