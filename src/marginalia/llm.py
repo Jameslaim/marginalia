@@ -39,7 +39,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .config import LlmConfig
+from .config import RENAMABLE_FIELDS, LlmConfig
 from .contracts import Usage
 
 log = logging.getLogger(__name__)
@@ -329,11 +329,64 @@ class Reply:
 
 # Retry only what a retry can fix. Everything else is the user's to fix, and
 # hiding it behind three silent attempts wastes both time and credits.
-_RETRY_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504})
-_CONFIG_STATUSES = frozenset({400, 401, 403, 404, 422})
+_RETRY_STATUSES = frozenset({408, 409, 429, 500, 502, 503, 504, 524, 529})
+_CONFIG_STATUSES = frozenset({400, 401, 403, 404, 405, 422})
+# Refusals a wrong address or a key for another service can cause.
+_ADDRESS_STATUSES = frozenset({401, 403, 404, 405})
 # Billing. Its own set for its own message: "check llm.api_key and llm.model"
 # is actively misleading when the key is fine and the balance is not.
 _BILLING_STATUSES = frozenset({402})
+# The same refusal sent as a 429. A rate limit clears in seconds and an empty
+# balance does not, and only the error's `code` or `type` tells them apart.
+_BILLING_REASONS = frozenset({
+    "insufficient_quota", "exceeded_current_quota_error", "credit_balance_exhausted",
+    "organization_spend_limit_exceeded", "project_spend_limit_exceeded",
+    "api_key_spend_limit_exceeded", "organization_usage_limit_exceeded",
+})
+
+
+class FailureInReply(Exception):
+    """A failure sent with HTTP 200, in the reply's body. It carries what the
+    client library's own errors carry, so it is classified like one, and none
+    of the provider's message."""
+
+    def __init__(self, error: Any, *, partial: bool) -> None:
+        super().__init__()
+        # Half an answer came with it, and was probably billed.
+        self.partial = partial
+        get = error.get if isinstance(error, Mapping) else lambda key: getattr(error, key, None)
+        code = get("code")
+        self.status_code = code if isinstance(code, int) and 400 <= code < 600 else None
+        # A code that is a number and no HTTP status is the provider's own.
+        self.code = code if isinstance(code, str) else None
+        self.type, self.param = get("type"), get("param")
+        if _TOO_LONG_RE.search(str(get("message"))):
+            self.code = "context_length_exceeded"
+
+
+def _check_body(response: Any) -> None:
+    """Raise what a reply with HTTP 200 says went wrong.
+
+    A service that routes to other providers has sent its status before they
+    fail, so the failure arrives where the answer should be, or beside half of
+    one that would otherwise be stored as whole.
+    """
+    choices = getattr(response, "choices", None)
+    if isinstance(choices, (list, tuple)) and choices:
+        error = getattr(choices[0], "error", None)
+        if error or getattr(choices[0], "finish_reason", None) == "error":
+            raise FailureInReply(error, partial=True)
+    elif error := getattr(response, "error", None):
+        raise FailureInReply(error, partial=False)
+
+
+def _text_of(content: Any) -> str:
+    """The answer in a message's `content`: a string, or a list of parts, of
+    which only the text parts are the answer and a thinking part is not."""
+    if content is None or isinstance(content, str):
+        return content or ""
+    parts = [part if isinstance(part, Mapping) else vars(part) for part in content]
+    return "".join(str(part["text"]) for part in parts if part.get("type") == "text")
 
 
 class LlmClient:
@@ -362,6 +415,9 @@ class LlmClient:
         # Consecutive requests refused as over the context window. See
         # `_TOO_LARGE_STREAK`.
         self._too_large = 0
+        # When a call that is waiting may next say so on the console, so a run
+        # of rate-limited calls does not repeat the line.
+        self._quiet_until = 0.0
 
     @property
     def model(self) -> str:
@@ -404,6 +460,7 @@ class LlmClient:
         # seen, when retrying is on at all; see `_OUTAGE_BACKOFF_S`.
         limit = self._max_attempts
         waited = 0.0
+        unanswered = 0.0
 
         attempt = 0
         while attempt < limit:
@@ -412,10 +469,11 @@ class LlmClient:
             started = time.monotonic()
             try:
                 response = self._send(messages, max_tokens or self.config.max_tokens, extra)
+                _check_body(response)
             except LlmConfigError:
                 raise
             except Exception as exc:  # noqa: BLE001 - classified immediately below
-                error = self._classify(exc)
+                error = self._classify(exc, task)
                 if isinstance(error, LlmRequestTooLarge):
                     self._too_large += 1
                     if self._too_large >= _TOO_LARGE_STREAK:
@@ -448,8 +506,16 @@ class LlmClient:
                     ) from exc
 
                 outage = _is_outage(exc)
+                if _is_connection_failure(exc):
+                    unanswered += time.monotonic() - started
                 if outage and self._max_attempts > 1:
-                    limit = max(limit, len(_OUTAGE_BACKOFF_S) + 1)
+                    # Attempts that ran to the timeout are part of the wait. Ten
+                    # of them at 420s each held one call for over an hour.
+                    limit = (
+                        max(limit, len(_OUTAGE_BACKOFF_S) + 1)
+                        if unanswered < _OUTAGE_WAIT_S
+                        else self._max_attempts
+                    )
                 if attempt >= limit:
                     if outage and waited:
                         log.warning(
@@ -480,6 +546,14 @@ class LlmClient:
                     else f" (outage; {waited:.0f}s waited of {_OUTAGE_WAIT_S:.0f}s)"
                     if outage else "",
                 )
+                moment = time.monotonic()
+                if waited >= _SAY_SO_AFTER_S and moment >= self._quiet_until:
+                    self._quiet_until = moment + _OUTAGE_WAIT_S
+                    log.warning(
+                        "llm: still trying %s (%s); a wait can last several minutes, and "
+                        "Ctrl+C stops it",
+                        self.config.address, error,
+                    )
                 self._sleep(backoff)
                 continue
 
@@ -548,12 +622,23 @@ class LlmClient:
         # extra_body is the SDK's pass-through for fields it does not model.
         # Sending it only when non-empty keeps the no-extras request exactly
         # the baseline, which is what a future provider gets.
+        #
+        # `[llm.fields]` can send these two under another name, or leave `user`
+        # out. A renamed field goes through extra_body, because the SDK's own
+        # arguments are the usual names.
+        baseline: dict[str, Any] = {"max_tokens": max_tokens, "user": _call_id()}
+        renamed = {
+            self.config.field_names[name]: baseline.pop(name)
+            for name in list(baseline)
+            if name in self.config.field_names
+        }
+        renamed.pop("", None)
+        body = {**renamed, **extra}
         return self._openai().chat.completions.create(
             model=self.config.model,
             messages=messages,
-            max_tokens=max_tokens,
-            user=_call_id(),
-            **({"extra_body": dict(extra)} if extra else {}),
+            **baseline,
+            **({"extra_body": body} if body else {}),
         )
 
     def _openai(self) -> Any:
@@ -564,7 +649,7 @@ class LlmClient:
                 "no model API key: set llm.api_key in config.toml or MARGINALIA_LLM_API_KEY"
             )
         try:
-            from openai import OpenAI
+            from openai import OpenAI, Timeout
         except ImportError as exc:
             # Not a plain `LlmError`: that is retried, and reported by class only.
             raise LlmUnavailable(
@@ -572,10 +657,24 @@ class LlmClient:
                 "`python -m pip install -e .` in the marginalia checkout with that Python"
             ) from exc
 
+        # Neither of these can be sent, and both used to be waited out as an
+        # outage. The values are not repeated: either can hold a secret.
+        if not self.config.base_url.lower().startswith(("http://", "https://")):
+            raise LlmConfigError("llm.base_url must start with https:// or http://")
+        if not (self.config.api_key.isascii() and self.config.api_key.isprintable()):
+            raise LlmConfigError(
+                "llm.api_key holds a character that cannot be sent, such as a curly quote or "
+                "a line break from copying; paste the key again"
+            )
+
         self._client = OpenAI(
             base_url=self.config.base_url,
             api_key=self.config.api_key,
-            timeout=self.config.timeout_s,
+            # A model may take minutes to answer. A server that is there takes
+            # the connection at once.
+            timeout=Timeout(
+                self.config.timeout_s, connect=min(self.config.timeout_s, _CONNECT_TIMEOUT_S)
+            ),
             # Retries are ours: the SDK's would not respect the rate limiter,
             # and would not distinguish a config error from a transient one.
             max_retries=0,
@@ -585,9 +684,12 @@ class LlmClient:
     def _to_reply(self, response: Any, latency_s: float) -> Reply:
         try:
             choice = response.choices[0]
-            text = choice.message.content or ""
-        except (AttributeError, IndexError, TypeError) as exc:
-            raise LlmError(f"unreadable response from {self.config.model}") from exc
+            text = _text_of(choice.message.content)
+        except (AttributeError, IndexError, KeyError, TypeError) as exc:
+            raise LlmError(
+                f"unreadable response from {self.config.model}: check that llm.base_url="
+                f"{self.config.address!r} is the provider's API address, which often ends in /v1"
+            ) from exc
 
         answer = _without_thinking(text)
         dropped = len(text.strip()) - len(answer)
@@ -613,7 +715,27 @@ class LlmClient:
             finish_reason=str(finish_reason) if finish_reason else None,
         )
 
-    def _classify(self, exc: Exception) -> LlmError:
+    def _what_to_check(self, exc: Exception, status: int, task: str | None) -> str:
+        """The config behind a refusal, in the config's own words."""
+        extra = self.config.extra_for(task)
+        places = {name: f"set in {self.config.origin_of(name, task)} extra" for name in extra}
+        if status in (400, 422):
+            for name in RENAMABLE_FIELDS:
+                sent_as = self.config.field_names.get(name, name)
+                places.setdefault(sent_as, "which [llm.fields] can rename")
+            named = _names_in(exc, places)
+            if named:
+                blamed = "; ".join(f"{name}, {places[name]}" for name in named)
+                return f"its reply names {blamed}"
+        check = f"check llm.api_key and llm.model={self.config.model!r}"
+        if status in _ADDRESS_STATUSES:
+            check += f" and llm.base_url={self.config.address!r}"
+        elif extra:
+            sent = ", ".join(f"{name} ({places[name]})" for name in extra)
+            check += f", and that this provider takes the settings sent with it: {sent}"
+        return check
+
+    def _classify(self, exc: Exception, task: str | None = None) -> LlmError:
         """Split "retry this" from "you must fix this".
 
         **A 4xx this list does not recognise is not retried.** The default used
@@ -634,13 +756,20 @@ class LlmClient:
                     f"{self.config.provider} refused the request as too large for "
                     f"{self.config.model!r}'s context window (HTTP {status})"
                 )
-            if status in _RETRY_STATUSES:
+            unpaid = status in _BILLING_STATUSES or (
+                status == 429
+                and not _BILLING_REASONS.isdisjoint(
+                    reason for name in ("code", "type")
+                    if isinstance(reason := getattr(exc, name, None), str)
+                )
+            )
+            if status in _RETRY_STATUSES and not unpaid:
                 return LlmError(f"transient HTTP {status}")
             # Status, the provider's error code and the request id — never the
             # message. These errors are printed, saved into a failed answer and
             # recorded as a note's failure detail, and the message is the
             # provider's response body, which can echo the request.
-            if status in _BILLING_STATUSES:
+            if unpaid:
                 return LlmBillingError(
                     f"{self.config.provider} refused the request (HTTP {status}): "
                     f"the account cannot pay for it{_identifiers(exc)}"
@@ -648,7 +777,7 @@ class LlmClient:
             if status in _CONFIG_STATUSES:
                 return LlmConfigError(
                     f"{self.config.provider} rejected the request (HTTP {status}): "
-                    f"check llm.api_key and llm.model={self.config.model!r}{_identifiers(exc)}"
+                    f"{self._what_to_check(exc, status, task)}{_identifiers(exc)}"
                 )
             if 400 <= status < 500:
                 return LlmConfigError(
@@ -656,7 +785,17 @@ class LlmClient:
                     f"retrying it unchanged cannot help{_identifiers(exc)}"
                 )
 
+        if isinstance(exc, FailureInReply):
+            return LlmError(f"{self.config.provider} failed inside its reply{_code_part(exc)}")
+
         name = type(exc).__name__
+        if name == "InvalidURL":
+            # The client library could not read the address, so nothing was
+            # sent. Not repeated: it can hold the key, and what cannot be read
+            # cannot be cut.
+            return LlmConfigError(
+                "llm.base_url is not a web address that can be used; check its host and port"
+            )
         if "Authentication" in name or "PermissionDenied" in name or "NotFound" in name:
             return LlmConfigError(
                 f"{self.config.provider} rejected the request ({name}): "
@@ -666,7 +805,10 @@ class LlmClient:
         # one path where the body reached the log: `_safe` formats this error,
         # so the retry line carried whatever an unrecognised exception held.
         status_part = f" (HTTP {status})" if isinstance(status, int) else ""
-        return LlmError(f"{name}{status_part}{_code_part(exc)}{_raised_at(exc)}")
+        what = f"{name}{status_part}{_code_part(exc)}{_raised_at(exc)}"
+        if _is_connection_failure(exc):
+            return LlmError(f"no answer from llm.base_url={self.config.address!r}: {what}")
+        return LlmError(what)
 
 
 # A rate limit is the one failure where the provider states the answer, so
@@ -697,8 +839,15 @@ _MAX_RETRY_AFTER_S = 120.0
 # failure (408, 409, an unclassified error) keeps 1, 2, 4.
 _OUTAGE_BACKOFF_S = (2.0, 4.0, 8.0, 16.0, 32.0, 60.0, 60.0, 60.0, 60.0)
 _OUTAGE_WAIT_S = 300.0
-_OUTAGE_STATUSES = frozenset({429, 500, 502, 503, 504})
+_OUTAGE_STATUSES = frozenset({429, 500, 502, 503, 504, 524, 529})
 _JITTER = 0.25
+# A call that has waited this long says so, because five silent minutes look
+# like a frozen program. A blip that clears sooner stays quiet.
+_SAY_SO_AFTER_S = 5.0
+# For the connection alone. The client library applies `timeout_s` to it as
+# well when given a single number, so an address nothing answers at took seven
+# minutes an attempt.
+_CONNECT_TIMEOUT_S = 20.0
 
 # What a connection-class failure looks like, by class: the builtin family and
 # the client library's own, matched by name so this module needs no import of
@@ -716,7 +865,12 @@ def _is_connection_failure(exc: Exception) -> bool:
 
 
 def _is_outage(exc: Exception) -> bool:
-    """No server answered, or the provider said it is overloaded or limiting."""
+    """No server answered, or the provider said it is overloaded or limiting.
+
+    Not a failure part-way through an answer: that one was served, so it gets
+    the short schedule rather than nine more paid attempts."""
+    if getattr(exc, "partial", False):
+        return False
     status = getattr(exc, "status_code", None)
     if isinstance(status, int):
         return status in _OUTAGE_STATUSES
@@ -806,12 +960,19 @@ _TOO_LONG_RE = re.compile(
 )
 
 
+def _reply_text(exc: Exception) -> str:
+    """Everything a refusal says, to be searched and never repeated. The client
+    library puts the body in its message only when it holds an `error` object,
+    and some providers send a list, or `detail`."""
+    return f"{exc} {getattr(exc, 'body', None) or ''}"
+
+
 def _says_too_long(exc: Exception) -> bool:
     """Does this 400 say the request was over the context window?"""
     code = getattr(exc, "code", None)
     if isinstance(code, str) and "context" in code.lower():
         return True
-    return bool(_TOO_LONG_RE.search(str(exc)))
+    return bool(_TOO_LONG_RE.search(_reply_text(exc)))
 
 
 def _call_id() -> str:
@@ -837,6 +998,22 @@ def _code_part(exc: Exception) -> str:
     if isinstance(code, str) and _SAFE_CODE_RE.match(code):
         return f" [code: {code}]"
     return ""
+
+
+def _names_in(exc: Exception, sent: Iterable[str]) -> list[str]:
+    """Which of the fields we sent a refusal is about: the error's own `param`,
+    or else the names its text mentions. Only our own names are returned, never
+    the text, which can hold the request."""
+    names = [name for name in sent if name]
+    if getattr(exc, "param", None) in names:
+        return [exc.param]  # type: ignore[attr-defined]
+    text = _reply_text(exc)
+    # `user` is also the role on every request, so only a quoted one that is
+    # not a role counts.
+    return [
+        name for name in names
+        if re.search(r"(?<!'role': )'user'" if name == "user" else rf"\b{re.escape(name)}\b", text)
+    ]
 
 
 def _identifiers(exc: Exception) -> str:

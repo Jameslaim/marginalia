@@ -144,6 +144,11 @@ without them re-breaks bugs that have already been found, fixed and paid for.
    `probe-2` both returned fresh, different responses) and costs nothing on a provider
    that does not cache.
 
+   **A provider may still refuse either of the last two** (2026-12). Some models take the
+   output ceiling only as `max_completion_tokens`, and one provider's request schema has no
+   `user` and refuses unknown fields. `extra` can add a field and cannot rename or remove one,
+   so `[llm.fields]` holds the name each goes by, and `llm.py` still knows neither.
+
    **It is a cache-buster, not an identity**, and `_call_id` returns random hex for that
    reason. Sending a real user would put an identifier on every request for no benefit
    and could become a tracking key by accident. Recorded here because the next reader
@@ -647,6 +652,12 @@ without them re-breaks bugs that have already been found, fixed and paid for.
     This is the claim the quota work already settled one layer down. Google's 429 is
     authoritative about quota whatever the local counter reads; a provider's 402 is
     authoritative about billing whatever the run would like to do next.
+
+    **The same refusal can arrive as a 429, or inside an HTTP 200** (2026-12). Several
+    providers send an empty balance or a spending limit as a 429, and only the error's
+    `code` or `type` tells it from a rate limit; read as one, it was waited out for five
+    minutes a call. A router sends its status before the provider behind it fails, so the
+    failure is in the body of a 200, beside no answer or half of one.
 
     **Stopping the run and condemning the video are different claims, and only the
     first is warranted.** A billing error is not evidence about a transcript: nobody

@@ -63,6 +63,13 @@ model = "deepseek-v4-flash"
 # A different provider may well want something here. That is what it is for.
 # extra = { }
 
+# Two baseline fields some providers do not take as they are. Name the field the
+# provider wants instead; "" leaves `user` out. Models that refuse `max_tokens`
+# usually want "max_completion_tokens".
+# [llm.fields]
+# max_tokens = "max_completion_tokens"
+# user = ""
+
 [llm.limits]
 # The provider's ceiling. The limiter blocks to stay under it rather than
 # erroring — a discovery run legitimately needs more than this many requests.
@@ -87,7 +94,8 @@ output_per_million = 0.28
 #
 # Merged into that task's request body and passed through untouched. A provider
 # without the feature simply has no blocks here, and every request is the
-# portable baseline.
+# portable baseline. The blocks below were measured on one provider: on another,
+# delete or change them, and test them with `marg llm-check --tasks`.
 #
 # The split below is by MODE, not by degree: thinking off for the two calls that
 # classify, maximum thinking for the four that reason. That is a DeepSeek-shaped

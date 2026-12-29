@@ -9,6 +9,7 @@
     marg run export <id>    render one discovery run as a readable folder
     marg doctor             compare the library on disk against the ledger
     marg llm-check          one request to the configured model provider
+                            (--tasks: one more per different settings block)
     marg status <url|id>    show ledger state for one video
     marg list               list stored videos
     marg guard-write        internal: the PreToolUse hook
@@ -171,10 +172,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         # whole point of the guard is that the run ends with the two numbers and
         # what to do about them.
         return _error(str(exc), EXIT_FAILED)
-    except LlmConfigError as exc:
-        # No balance, a rejected key, an unknown model. Named here rather than
-        # left to the catch-all below, which would prefix the class name onto a
-        # message already written to be read.
+    except LlmError as exc:
+        # No balance, a rejected key, an unknown model, a provider that stayed
+        # away. Named here rather than left to the catch-all below, which would
+        # prefix the class name onto a message already written to be read, and
+        # log a traceback whose cause carries the provider's reply (rule 24).
         return _error(str(exc), EXIT_FAILED)
     except KeyboardInterrupt:  # pragma: no cover
         return _error("interrupted", EXIT_FAILED)
@@ -1601,16 +1603,17 @@ def _elapsed(seconds: float) -> str:
 
 def _cmd_llm_check(args: argparse.Namespace) -> int:
     """One request against the configured provider. The first thing to run
-    after swapping providers, and it must cost exactly one request."""
+    after swapping providers, and it must cost exactly one request, unless
+    `--tasks` asks for one more per different settings block."""
     config = _load(args)
-    client = LlmClient(config.llm)
+    # One attempt: waiting out an outage is for a run already paid for. Here it
+    # hid a wrong address behind five minutes of nothing.
+    client = LlmClient(config.llm, max_attempts=1)
+    question = ("Answer in one word.", "Reply with exactly the word: ready")
 
     started = time.monotonic()
     try:
-        reply = client.complete(
-            "Answer in one word.",
-            "Reply with exactly the word: ready",
-        )
+        reply = client.complete(*question)
     except LlmError as exc:
         return _error(f"{config.llm.provider}: {exc}", EXIT_USAGE)
 
@@ -1620,12 +1623,32 @@ def _cmd_llm_check(args: argparse.Namespace) -> int:
     print(
         f"          {elapsed:.1f}s  "
         f"in={reply.usage.input_tokens} out={reply.usage.output_tokens}  "
-        f"parse={'ok' if parsed else 'FAILED'}  base_url={config.llm.base_url}"
+        f"parse={'ok' if parsed else 'FAILED'}  base_url={config.llm.address}"
     )
     if not parsed:
         print(f"          reply was: {_quoted(reply.text, 60)}", file=sys.stderr)
         return EXIT_FAILED
-    return EXIT_OK
+
+    # Tasks by the settings they add, so each different block is one request.
+    blocks: dict[str, list[str]] = {}
+    for task, extra in config.llm.tasks.items():
+        if extra:
+            blocks.setdefault(json.dumps(extra, sort_keys=True, default=str), []).append(task)
+    if blocks and not args.tasks:
+        print(
+            f"          not checked: the settings {sum(map(len, blocks.values()))} task(s) add "
+            f"in [llm.tasks.*]; `marg llm-check --tasks` sends {len(blocks)} more request(s)"
+        )
+    refused = 0
+    for settings, tasks in blocks.items() if args.tasks else ():
+        verdict = "accepted"
+        try:
+            client.complete(*question, task=tasks[0])
+        except LlmError as exc:
+            refused += 1
+            verdict = f"FAILED: {exc}"
+        print(f"          {settings} for {', '.join(tasks)}: {verdict}")
+    return EXIT_FAILED if refused else EXIT_OK
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
@@ -2566,6 +2589,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     check = subparsers.add_parser(
         "llm-check", help="one request to the configured model provider"
+    )
+    check.add_argument(
+        "--tasks",
+        action="store_true",
+        help="also send one request for each different settings block in [llm.tasks.*]",
     )
     check.set_defaults(handler=_cmd_llm_check)
 
