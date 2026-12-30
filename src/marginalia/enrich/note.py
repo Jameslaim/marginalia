@@ -72,6 +72,7 @@ from ..llm import (
     safe_reason,
 )
 from ..quotes import (
+    NOTE_MARKER,
     NOTE_SECTIONS,
     VERBATIM_UNFOUND as _VERBATIM_UNFOUND,
     Words,
@@ -242,8 +243,9 @@ VERBATIM_UNFOUND = _VERBATIM_UNFOUND
 # is not what this section promises.
 _VERBATIM_TOLERANCE = 0.8
 
-# The note-writer's own inference marker, bracket to bracket.
-_NOTE_MARKER_RE = re.compile(r"\[note:[^\]]*\]?", re.IGNORECASE)
+# The note-writer's own inference marker, bracket to bracket, or to the end of
+# the text when it is never closed.
+_NOTE_MARKER_RE = re.compile(NOTE_MARKER + r"|\[note:[^\]]*", re.IGNORECASE)
 
 
 def check_verbatim(body: str, transcript: str) -> tuple[str, int, int]:
