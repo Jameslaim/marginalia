@@ -23,6 +23,7 @@ import re
 from typing import Iterable, Sequence
 
 __all__ = [
+    "NOTE_MARKER",
     "NOTE_SECTIONS",
     "QUOTE_RE",
     "Words",
@@ -315,6 +316,14 @@ def standing_verbatim(note_text: str) -> str:
         line for line in verbatim_of(note_text).splitlines() if VERBATIM_UNFOUND not in line
     )
 
+
+# A whole `[note: ...]` marker, for every reader that sets the note-writer's own
+# words aside. A marker may cite a moment, and a citation has brackets of its
+# own: read up to the first `]`, `[note: compare [00:40], "chill overnight"]`
+# ended at the citation, and the rest of the writer's words were read as the
+# video's. One level of brackets inside, on one line; a marker that does not
+# balance that way ends at its first `]`.
+NOTE_MARKER = r"\[note:(?:(?:[^\[\]\n]|\[[^\[\]\n]*\])*|[^\]]*)\]"
 
 # A translation the note-writer gave beside a Verbatim quote, in the shape
 # `write_note.md` asks for: `[note: translation: ...]`. One level of nested

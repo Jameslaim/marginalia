@@ -149,7 +149,7 @@ from ..core.ledger import (
 )
 from ..core.ledger import now as ledger_now
 from ..ask import _CHARS_PER_TOKEN, keeper_notes, load_notes, summarise
-from ..quotes import note_sections
+from ..quotes import NOTE_MARKER, note_sections
 from ..core.library import Library, format_timestamp, render_transcript
 from ..llm import LlmClient, LlmConfigError, LlmError, load_prompt
 from ..providers import PermanentError, TransientError
@@ -1221,7 +1221,7 @@ EVIDENCE_FULL = "full"
 EVIDENCE_CLAIMS_CUT = "claims cut"
 EVIDENCE_INDEX = "index lines"
 
-_INLINE_MARKER_RE = re.compile(r"\[note:[^\]]*\]", re.IGNORECASE)
+_INLINE_MARKER_RE = re.compile(NOTE_MARKER, re.IGNORECASE)
 _CLAIM_BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 
 

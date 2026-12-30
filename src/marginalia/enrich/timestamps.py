@@ -36,7 +36,7 @@ from typing import Iterable, Sequence
 
 from ..contracts import Change, NoteCitation, SnapResult, TimestampCheck, TranscriptIndex
 from ..core.library import Library
-from ..quotes import note_lines, quote_pairs
+from ..quotes import NOTE_MARKER, note_lines, quote_pairs
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ _TS_RE = re.compile(r"(?<![\d.:])(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?:\.(\d{1,3}
 
 # Inference the note-writer added. Never transcript text, so never an anchor —
 # matching on it would locate the note's own reasoning inside the video.
-_NOTE_MARKER_RE = re.compile(r"\[note:[^\]]*\]?", re.IGNORECASE | re.DOTALL)
+_NOTE_MARKER_RE = re.compile(NOTE_MARKER + r"|\[note:[^\]]*", re.IGNORECASE)
 
 # Quotes long enough to anchor on. Paired first, by the one reader of every
 # quotation style, and filtered on length afterwards: with the length in the
