@@ -110,6 +110,13 @@ def replace_translated(
         meta = library.read_meta(requested) or {}
         stored_raw = str(meta.get("language") or "")
         stored = clean_language(stored_raw)
+        if not stored:
+            # A store interrupted before `meta.json`, or one that cannot be
+            # read. Every track is "a different language" from an unknown one,
+            # and rule 3 lets only a shown translation be replaced.
+            run.results.append(RepairResult(requested, REPAIR_SKIPPED,
+                                            "stored language not recorded"))
+            continue
 
         if fetched_any:
             pause(config.discover.fetch_delay_s)

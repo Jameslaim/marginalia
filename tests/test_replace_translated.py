@@ -29,7 +29,7 @@ from marginalia.core.ledger import STALE_TRANSCRIPT_SUFFIX, Ledger
 from marginalia.core.library import Library
 from marginalia.flow.acquire import acquire
 from marginalia.flow.repair import MIN_SPAN_SHARE, replace_translated
-from marginalia.flow.store import store_transcript
+from marginalia.flow.store import reconcile_stored, store_transcript
 from marginalia.providers.base import TranslatedOnly
 
 VIDEO = "aaaaaaaaaaa"
@@ -139,6 +139,33 @@ def test_a_short_or_empty_replacement_is_refused(stored, seconds) -> None:
     (result,) = run.results
     assert result.action == REPAIR_SKIPPED and f"under {MIN_SPAN_SHARE:.0%}" in result.detail
     assert _snapshot(library.root) == before and rows == []
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["real run", "dry run"])
+@pytest.mark.parametrize("meta", [None, "{ cut off"], ids=["never written", "unreadable"])
+def test_a_transcript_of_unrecorded_language_is_never_replaced(tmp_path, meta, dry_run) -> None:
+    """What an interrupted store and `marg reconcile` leave. Nothing shows the
+    transcript to be a translation, so rule 3 holds: it is not asked about, not
+    replaced, and its note is not marked stale."""
+    library = Library(tmp_path / "library")
+    library.ensure()
+    with Ledger(library.ledger_path) as ledger:
+        ledger.mark_pending(VIDEO)
+        library.write_transcript(VIDEO, _lines(60, "old"))
+        if meta is not None:
+            library.meta_path(VIDEO).write_text(meta, encoding="utf-8")
+        assert reconcile_stored(library, ledger, VIDEO)
+        library.write_note(VIDEO, "# a note\n")
+        ledger.mark_noted(VIDEO, version="9", model="m")
+    before = _snapshot(library.root)
+
+    run, rows, video = _run(library, _result("en"), dry_run=dry_run)
+
+    assert [(r.action, r.detail) for r in run.results] == [
+        (REPAIR_SKIPPED, "stored language not recorded")
+    ]
+    assert _snapshot(library.root) == before and rows == []
+    assert video.note_version == "9"
 
 
 def test_an_odd_code_is_cleaned_and_the_transcript_untouched(stored) -> None:
